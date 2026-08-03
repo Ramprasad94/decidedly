@@ -3,6 +3,47 @@
 All notable changes to **Decidedly** are recorded here. The tool is a single
 file (`board.html`); each version is a self-contained release of that file.
 
+## v1.3 — 2026-08-03
+
+### Added
+- **Add your own columns.** In Edit mode, every grid section gains **+ text col**
+  and **+ date col**. Name the header in place, reorder columns with ‹ ›, remove
+  one with ×. New columns flow into Excel, Save HTML, JSON and the leak check
+  automatically — they were never special-cased.
+- **Dates on decisions.** A date column is a native picker, so a whole room
+  types one format instead of "next Tue" / "12/9" / "Sept". The board and the
+  PDF show it in the reader's locale; Excel keeps ISO so the column sorts; the
+  Copy summary matches what the room saw on screen.
+- **Move a row to another section.** A "move to…" picker in the row tools
+  relocates a row between grid sections. If the destination has no column for
+  something the row is carrying, it says exactly what will be dropped before it
+  does it — nothing is kept invisibly, because an invisible value would trip the
+  leak check pointing at a cell you can't see, and would ride into a client
+  snapshot.
+
+### Fixed
+- **Renaming a column header or a section tag no longer SHOUTS.** Both render
+  inside uppercase styling, and the editor was saving the *rendered* text, so
+  "By when" was stored — and exported to Excel — as "BY WHEN".
+- **Renaming something and immediately clicking a button no longer loses the
+  rename.** Buttons don't take focus on mousedown in Safari or Firefox, so the
+  edit was never committed before the board redrew.
+- **Adding a row after deleting one no longer repeats a number.** New rows now
+  take the next free number rather than the row count. Existing numbers are
+  never rewritten, so a note that says "see row 3" stays true.
+- **Deleting a row no longer opens an unrelated row's detail drawer.**
+- Load-bearing columns (the decision column, `#`, Topic, Notes) now refuse to be
+  deleted and say why, instead of quietly breaking the parking lot, the progress
+  meter or the copy summary.
+- The Excel export keyed its narrow first-column width to whatever sat in
+  position 0; it now follows the `#` column itself, so reordering can't squash
+  the wrong column.
+- Reset's confirmation now admits it also returns the columns to the template's.
+
+### Note
+A v1.3 board opened in an older `board.html` keeps all its values, but custom
+columns lose their *type* — a date column renders as a plain text cell.
+
 ## v1.2.2 — 2026-07-19
 
 ### Added

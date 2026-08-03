@@ -361,6 +361,12 @@
   .add:hover{background:var(--accent-soft)}
   .x{border:none; background:none; color:var(--mut); cursor:pointer; font-size:14px; line-height:1; padding:0 2px}
   .x:hover{color:var(--danger)}
+  th .colx{margin-left:6px; white-space:nowrap}
+  /* date column cell — a native picker styled to sit flush like the contenteditable cells around it */
+  .dt{font:inherit; color:inherit; background:none; width:100%;
+      border:1px solid transparent; border-radius:4px; padding:1px 2px}
+  .dt:hover{border-color:var(--line)}
+  .dt:focus{border-color:var(--accent); outline:none}
   tr.detail td{background:var(--bg); padding-top:0}
   tr.detail .dbox{color:var(--mut); font-size:12.5px; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px}
 
@@ -452,6 +458,11 @@
     .rowtools, .mini, .add, .x, .leakbar, .editbar, .welcomebar, .chev{display:none !important}
     .card{break-inside:avoid; box-shadow:none}
     tr, .shot{break-inside:avoid}
+    /* date cells print as plain text. appearance:none does NOT drop Chrome's picker glyph, and an
+       EMPTY date input paints its own "mm/dd/yyyy" placeholder — which would litter the client's PDF. */
+    .dt{appearance:none; -webkit-appearance:none; border:0; padding:0; background:none; color:inherit}
+    .dt::-webkit-calendar-picker-indicator{display:none}
+    .dt[value=""]{visibility:hidden}
     body{background:#fff}
     main{margin:12px auto; max-width:none}
   }
@@ -735,6 +746,10 @@ function cell(s, si, r, ri, col){
     return `<td><span class="chip ${t}" role="button" tabindex="0" aria-pressed="${t!=='open'}" aria-label="Decision: ${esc(v||'not set')}" data-pick="${si}.${ri}.${col.f}.${col.pick}" title="${esc(M.vocab.help||'')}">${esc(v)}</span></td>`;
   }
   if(col.detail) return '';                        // detail lives behind the row toggle
+  // date column — a native picker, so the whole room stores one format instead of "next Tue" / "12/9".
+  // Stores ISO; the browser DISPLAYS it in the reader's locale, which is why exports format explicitly.
+  if(col.type === 'date')
+    return `<td><input type="date" class="dt" data-d="${si}.${ri}.${col.f}" value="${esc(v||'')}" aria-label="${esc(col.h)}"></td>`;
   if(col.edit) return `<td class="${col.f==='topic'?'topic':''}">${cew(path, v, '', col.h)}</td>`;
   // everything else (e.g. topic) — editable only in Edit mode
   return `<td class="${col.f==='topic'?'topic':''}">${ce(path, v)}</td>`;
@@ -747,16 +762,37 @@ function rowTools(s, si, r, ri){
   bits.push(r.parked
     ? `<button class="mini on" data-park="${si}.${ri}" title="already parked — click to unpark">✓ parked</button>`
     : `<button class="mini" data-park="${si}.${ri}" title="move to the parking lot">park</button>`);
-  if(UI.edit) bits.push(`<button class="mini del" data-delrow="${si}.${ri}" title="delete this row">× row</button>`);
+  if(UI.edit){
+    bits.push(`<button class="mini del" data-delrow="${si}.${ri}" title="delete this row">× row</button>`);
+    // move to another grid section (sequence/screens sections have no rows, so they're not targets)
+    const targets = M.sections.map((t, ti) => ({t, ti})).filter(x => x.t.rows && x.ti !== si);
+    if(targets.length) bits.push(`<select class="mini" data-move="${si}.${ri}" title="move this row to another section">`
+      + `<option value="">move to…</option>`
+      + targets.map(x => `<option value="${x.ti}">${esc(x.t.title || x.t.id)}</option>`).join('')
+      + `</select>`);
+  }
   return `<div class="rowtools">${bits.join('')}</div>`;
+}
+
+/* Columns the user may reorder: "#" stays pinned first (buildSheets keys its narrow Excel width off
+   it) and the detail column stays last (it renders in the fold-out drawer, not as a <th>). */
+function movableCols(s){ return s.cols.map((c,i) => i).filter(i => s.cols[i].f !== 'n' && !s.cols[i].detail); }
+
+function colTools(s, si, ci){
+  const m = movableCols(s), at = m.indexOf(ci);
+  if(at < 0) return '';                                  // "#" and the detail column carry no controls
+  const arrow = (d, ch, t) => (at+d >= 0 && at+d < m.length)
+    ? `<button class="x" data-cmove="${si}.${ci}.${d}" title="${t}">${ch}</button>` : '';
+  return `<span class="colx">${arrow(-1,'‹','move column left')}${arrow(1,'›','move column right')}`
+       + `<button class="x" data-delcol="${si}.${ci}" title="delete this column">×</button></span>`;
 }
 
 function grid(s, si){
   const cols = s.cols.filter(c => !c.detail);
   const detailCol = s.cols.find(c => c.detail);
   const head = cols.map(c => {
-    const ci = s.cols.indexOf(c);
-    return `<th style="${c.w?`width:${c.w}px`:''}">${ce(`sections.${si}.cols.${ci}.h`, c.h)}</th>`;
+    const ci = s.cols.indexOf(c);                        // index into the REAL array, not the filtered one
+    return `<th style="${c.w?`width:${c.w}px`:''}">${ce(`sections.${si}.cols.${ci}.h`, c.h)}${UI.edit?colTools(s, si, ci):''}</th>`;
   }).join('');
   const body = s.rows.map((r, ri) => {
     if(!rowVisible(s, r)) return '';                // filter is view-only; ri stays the true index
@@ -770,7 +806,9 @@ function grid(s, si){
       html += `<tr class="detail"><td colspan="${cols.length}"><div class="dbox">${cew(`sections.${si}.rows.${ri}.${detailCol.f}`, r[detailCol.f], 'the reasoning behind this row')}</div></td></tr>`;
     return html;
   }).join('');
-  const addRow = UI.edit ? `<div class="ec"><button class="add" data-addrow="${si}">+ row</button></div>` : '';
+  const addRow = UI.edit ? `<div class="ec"><button class="add" data-addrow="${si}">+ row</button>`
+    + `<button class="add" data-addcol="${si}.text">+ text col</button>`
+    + `<button class="add" data-addcol="${si}.date">+ date col</button></div>` : '';
   return `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${addRow}`;
 }
 
@@ -1088,7 +1126,11 @@ function render(){
 function bind(){
   // one blur writer for every editable span (data cells AND structural spans)
   document.querySelectorAll('[data-p]').forEach(el => el.onblur = () => {
-    const p = el.dataset.p, v = el.innerText.trim();
+    // .ce spans are structural and single-line, and two of them (a column header, a section tag) sit
+    // inside text-transform:uppercase — innerText returns the RENDERED text, so it would save
+    // "BY WHEN" for "By when" and ship the shouting to Excel. textContent reads the source instead.
+    // Content cells keep innerText: it preserves the line breaks a multi-line detail note relies on.
+    const p = el.dataset.p, v = (el.classList.contains('ce') ? el.textContent : el.innerText).trim();
     if(getP(p) !== v){ setP(p, v); save(false);
       if(/\.(actors|steps)\./.test(p)) render();   // an actor rename or step message must redraw the diagram
     }
@@ -1125,6 +1167,20 @@ function bind(){
   document.querySelectorAll('select[data-seq]').forEach(el => el.onchange = () => {
     const [si, ri, field] = el.dataset.seq.split('.');
     M.sections[+si].steps[+ri][field] = +el.value; save(); render();
+  });
+
+  // date cell — writes ISO. save(false): progress() reads only s.fill, so a date never moves the meter.
+  document.querySelectorAll('input[data-d]').forEach(el => el.onchange = () => {
+    const [si, ri, field] = el.dataset.d.split('.');
+    M.sections[+si].rows[+ri][field] = el.value; save(false);
+  });
+
+  // move a row to another section (Edit mode only — the <select> is only rendered there)
+  document.querySelectorAll('select[data-move]').forEach(el => el.onchange = () => {
+    if(!el.value) return;
+    const [si, ri] = el.dataset.move.split('.').map(Number);
+    if(moveRow(si, ri, +el.value) === false){ el.value = ''; return; }   // declined the drop confirm
+    save(); render();
   });
 
   // download a sequence diagram as PNG — client-facing, so it runs the leak gate first
@@ -1192,9 +1248,18 @@ function bind(){
 
   // structure add/remove (Edit mode, plus +step/-step which work live)
   // fn returning false aborts the save/render (used by the confirm-guarded deletes)
-  const on = (attr, fn) => document.querySelectorAll('['+attr+']').forEach(el => el.onclick = () => { if(fn(el.getAttribute(attr)) === false) return; save(); render(); });
-  on('data-addrow',  si => { const s = M.sections[+si]; const r = {}; s.cols.forEach(c => r[c.f] = c.f==='n' ? s.rows.length+1 : ''); s.rows.push(r); });
-  on('data-delrow',  v  => { const [si,ri] = v.split('.').map(Number); M.sections[si].rows.splice(ri,1); fixParked(p => p._k===v ? null : shiftKey(p, si, ri)); });
+  const on = (attr, fn) => document.querySelectorAll('['+attr+']').forEach(el => el.onclick = () => {
+    // Commit any rename still in progress. A <button> doesn't take focus on mousedown in Safari or
+    // Firefox, so an open contenteditable never fires blur — and render() below detaches the node,
+    // which doesn't fire blur either. Without this, renaming a header then clicking ‹ loses the edit.
+    if(document.activeElement) document.activeElement.blur();
+    if(fn(el.getAttribute(attr)) === false) return; save(); render(); });
+  on('data-addrow',  si => { const s = M.sections[+si]; const r = {}; s.cols.forEach(c => r[c.f] = c.f==='n' ? nextN(s) : ''); s.rows.push(r); });
+  on('data-delrow',  v  => { const [si,ri] = v.split('.').map(Number); M.sections[si].rows.splice(ri,1); fixParked(p => p._k===v ? null : shiftKey(p, si, ri)); clearDetail(si); });
+  // columns: add / reorder / delete (Edit mode). Headers rename inline via the existing ce() binding.
+  on('data-addcol',  v  => { const [si, kind] = v.split('.'); addCol(+si, kind); });
+  on('data-cmove',   v  => { const [si,ci,d] = v.split('.').map(Number); return moveCol(si, ci, d); });
+  on('data-delcol',  v  => { const [si,ci] = v.split('.').map(Number); return delCol(si, ci); });
   on('data-delsec',  si => { if(!confirm('Delete this whole section and everything in it? This cannot be undone.')) return false;
     si = +si; M.sections.splice(si,1); fixParked(p => { const [ps]=p._k.split('.').map(Number); return ps===si ? null : (ps>si ? {...p, _k:(ps-1)+'.'+p._k.split('.')[1]} : p); }); });
   on('data-addsec',  k  => { M.sections.push(k==='seq' ? blankSeq() : k==='screens' ? blankScreens() : blankGrid()); });
@@ -1221,6 +1286,83 @@ function bind(){
 // keep parked-item back-references (_k = "sectionIdx.rowIdx") valid after a row/section is spliced out
 function fixParked(map){ if(!M.parked) return; M.parked = M.parked.map(p => p._k ? map(p) : p).filter(Boolean); }
 function shiftKey(p, si, ri){ const [ps,pr] = p._k.split('.').map(Number); return (ps===si && pr>ri) ? {...p, _k:ps+'.'+(pr-1)} : p; }
+
+// Next free row number. Existing numbers are never rewritten — a detail note saying "see row 3"
+// has to stay true — so this takes max+1 rather than renumbering. Fixes the duplicate that
+// rows.length+1 produced after a delete.
+function nextN(s){ return Math.max(0, ...(s.rows||[]).map(r => +r.n || 0)) + 1; }
+
+// UI.detail is keyed "sectionIdx.rowIdx" and persisted, so after a splice a stale key opens an
+// unrelated row's drawer. Closing the section's drawers is the cheap correct answer.
+function clearDetail(si){ Object.keys(UI.detail).forEach(k => { if(k.split('.')[0] === String(si)) delete UI.detail[k]; }); }
+
+// Column keys are unique across ALL sections: a moved row is matched to the target's columns by key,
+// so two unrelated "col3"s of different types would silently swap their data.
+function newColKey(){
+  let n = 0;
+  M.sections.forEach(s => (s.cols||[]).forEach(c => { const m = /^col(\d+)$/.exec(c.f); if(m) n = Math.max(n, +m[1]); }));
+  return 'col' + (n+1);
+}
+
+function addCol(si, kind){
+  const s = M.sections[si];
+  if(s.cols.length >= 8) alert('Eight columns is about what fits a printed page — another one may crowd the PDF.');
+  const col = kind === 'date' ? { f:newColKey(), h:'New column', type:'date', w:130 }
+                              : { f:newColKey(), h:'New column', edit:true, w:130 };
+  // w:130 is not cosmetic — buildSheets falls back to 42 characters for a column with no w.
+  const di = s.cols.findIndex(c => c.detail);   // -1 → append; a bare splice(-1) would insert second-to-last
+  s.cols.splice(di < 0 ? s.cols.length : di, 0, col);
+  s.rows.forEach(r => r[col.f] = '');
+  return col;
+}
+
+function moveCol(si, ci, d){
+  const s = M.sections[si], m = movableCols(s), at = m.indexOf(ci), j = m[at + d];
+  if(at < 0 || j === undefined) return false;                 // already at the end of the movable band
+  [s.cols[ci], s.cols[j]] = [s.cols[j], s.cols[ci]];
+}
+
+// Load-bearing columns are refused outright — removing one silently breaks something elsewhere.
+const LOCKED_COLS = {
+  n:     'the row number sets its own narrow width in the Excel export',
+  topic: 'the parking lot and the copy summary label rows from it',
+  heard: 'the parking lot and the copy summary fall back to it'
+};
+function delCol(si, ci){
+  const s = M.sections[si], c = s.cols[ci];
+  if(c.f === s.fill){ alert(`"${c.h}" is this section's decision column — it drives the row colour, the progress meter and the copy summary. It can't be deleted.`); return false; }
+  if(LOCKED_COLS[c.f]){ alert(`"${c.h}" can't be deleted — ${LOCKED_COLS[c.f]}.`); return false; }
+  if(s.rows.some(r => String(r[c.f]||'').trim())
+     && !confirm(`Delete the "${c.h}" column and its values from every row in this section?\n\nThis cannot be undone.`)) return false;
+  s.cols.splice(ci,1); s.rows.forEach(r => delete r[c.f]);
+}
+
+/* Move a row to another section. Keys the target has no column for are DROPPED, after a confirm
+   naming them. They can't be carried silently: leakScan walks the whole model, not the rendered
+   board, so an invisible value would trip the leak gate pointing at a row where that text appears
+   in no mode at all — blocking every client export with no way to clear it — and it would ride
+   into Save HTML and JSON on its way to the client. Returns false if the user declines. */
+function moveRow(si, ri, ti){
+  const src = M.sections[si], t = M.sections[ti], row = src.rows[ri];
+  const lacking = Object.keys(row).filter(k => k !== 'parked' && !t.cols.some(c => c.f === k));
+  const named = lacking.filter(k => String(row[k]||'').trim())
+                       .map(k => (src.cols.find(c => c.f === k)||{}).h || k);
+  if(named.length && !confirm(`"${t.title||t.id}" has no column for: ${named.join(', ')}.\n\n`
+      + `Those values will be discarded. Move the row anyway?`)) return false;
+  src.rows.splice(ri, 1);
+  lacking.forEach(k => delete row[k]);
+  t.cols.forEach(c => {
+    if(c.f === 'n') row.n = nextN(t);                  // a fresh number in its new home — never a duplicate
+    else if(row[c.f] == null) row[c.f] = '';
+  });
+  t.rows.push(row);
+  // The moved row's parked entry follows it and relabels to where it now lives; rows after it in the
+  // source shift up. si/ri MUST be numbers here — shiftKey compares them with ===.
+  fixParked(p => p._k === si+'.'+ri
+    ? { ...p, _k: ti+'.'+(t.rows.length-1), section: t.title }
+    : shiftKey(p, si, ri));
+  clearDetail(si);
+}
 
 // blank sections for the "+ section" / "+ sequence" buttons
 function newId(p){ let n=1; while(M.sections.some(s=>s.id===p+n)) n++; return p+n; }
@@ -1278,7 +1420,7 @@ document.querySelectorAll('header [data-act]').forEach(b => b.onclick = () => {
   if(a === 'copy'){ if(guardLeaks('copy')) return; doCopy(); return; }
   if(a === 'import'){ $('#file').click(); return; }
   if(a === 'reset'){
-    if(confirm('Clear the board and start from blank placeholders?\n\nThis erases ALL text — the sample content and anything you have filled in — and cannot be undone. Export JSON first if you might want it back.')){
+    if(confirm('Clear the board and start from blank placeholders?\n\nThis erases ALL text — the sample content and anything you have filled in — and returns the columns to the template\'s. Any columns you added are removed. It cannot be undone; export JSON first if you might want it back.')){
       M = blankModel(); UI = DEFAULT_UI(); resetView(); save(false); clearDirty(); render();
     }
   }
@@ -1357,7 +1499,11 @@ function summaryMd(){
     out.push('', '## ' + s.title);
     if(!done.length){ out.push('_(nothing resolved yet)_'); return; }
     done.forEach(r => { const topic = r.topic || r.heard || '(row)';
-      out.push('- **' + topic + '** — ' + r[s.fill] + (r.owner ? ' _(owner: ' + r.owner + ')_' : '')); });
+      // format the date the way the board and the PDF show it, so the recap matches what the room saw.
+      // 'T00:00' forces local parsing — bare new Date('2026-09-01') is UTC and renders a day early west of Greenwich.
+      const d = (s.cols||[]).find(c => c.type === 'date' && r[c.f]);
+      out.push('- **' + topic + '** — ' + r[s.fill] + (r.owner ? ' _(owner: ' + r.owner + ')_' : '')
+        + (d ? ' _(' + d.h.toLowerCase() + ': ' + new Date(r[d.f] + 'T00:00').toLocaleDateString() + ')_' : '')); });
   });
   if(M.parked && M.parked.length){ out.push('', '## Parked');
     M.parked.forEach(p => out.push('- ' + p.item + (p.section ? ' _(' + p.section + ')_' : ''))); }
@@ -1474,7 +1620,8 @@ function buildSheets(){
       v: r[c.f]==null?'':r[c.f],
       s: (s.fill && String(r[s.fill]||'').trim()) ? 2 : 0
     })) }));
-    push(s.title || s.id, sheetXml(rows, s.cols.map((c,ci)=> ci===0?6 : c.w?Math.max(14,c.w/7):42)));
+    // key the narrow width off the "#" column itself, not off position 0 — columns can be reordered
+    push(s.title || s.id, sheetXml(rows, s.cols.map(c => c.f==='n' ? 6 : c.w?Math.max(14,c.w/7):42)));
   });
   if(M.parked && M.parked.length){
     push('Parking lot', sheetXml([
@@ -1521,6 +1668,83 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); el.click();
   }
 });
+
+/* ponytail: self-check. Open board.html#selftest and watch the console — it runs the real mutations
+   against a fixture model, then restores the board. No framework, no build step, no second file. */
+if(location.hash === '#selftest'){
+  const realM = M, realUI = UI, realConfirm = window.confirm, realAlert = window.alert;
+  let fails = 0;
+  const ok = (name, cond) => { if(!cond){ fails++; console.error('FAIL', name); } else console.log('ok  ', name); };
+  const fixture = () => ({
+    meta:{}, vocab:{decision:['','Agreed'], tone:{Agreed:'ok'}},
+    sections:[
+      { id:'a', title:'A', fill:'decision', rows:[], cols:[
+        {f:'n',h:'#'},{f:'topic',h:'Topic'},{f:'heard',h:'Heard',edit:true},
+        {f:'decision',h:'Decision',pick:'decision'},{f:'col1',h:'By when',type:'date'},
+        {f:'detail',h:'Detail',edit:true,detail:true}] },
+      { id:'b', title:'B', fill:'decision', rows:[], cols:[
+        {f:'n',h:'#'},{f:'topic',h:'Topic'},{f:'heard',h:'Heard',edit:true},
+        {f:'decision',h:'Decision',pick:'decision'},{f:'detail',h:'Detail',edit:true,detail:true}] }],
+    parked:[]
+  });
+  const rows = (s, ns) => ns.forEach(n => s.rows.push({n, topic:'t'+n, heard:'', decision:'', detail:''}));
+  try{
+    window.alert = () => {}; window.confirm = () => true;
+
+    // 1. move drops keys the target has no column for, and seeds the target's own columns
+    M = fixture(); UI = DEFAULT_UI();
+    rows(M.sections[0], [1,2,3]); rows(M.sections[1], [1]);
+    M.sections[0].rows[1].col1 = '2026-09-01';
+    moveRow(0, 1, 1);
+    const moved = M.sections[1].rows[1];
+    ok('move drops the foreign date key', !('col1' in moved));
+    ok('move seeds the target columns',   moved.detail === '' && moved.topic === 't2');
+    ok('move takes a fresh number',       moved.n === 2 && M.sections[1].rows[0].n === 1);
+    ok('source keeps its own numbering',  M.sections[0].rows.map(r=>r.n).join() === '1,3');
+
+    // 2. a declined confirm aborts the whole move
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]);
+    M.sections[0].rows[0].col1 = '2026-09-01';
+    window.confirm = () => false;
+    ok('declined move is a no-op', moveRow(0, 0, 1) === false && M.sections[0].rows.length === 1);
+    window.confirm = () => true;
+
+    // 3. parked back-refs: the moved row's entry follows it, a later sibling shifts up.
+    //    Indices are passed as Numbers here for the same reason the handler converts them —
+    //    shiftKey compares with ===, so strings would silently skip every sibling.
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1,2,3]);
+    M.parked = [{item:'t2', section:'A', _k:'0.1'}, {item:'t3', section:'A', _k:'0.2'}];
+    moveRow(0, 1, 1);
+    ok('parked entry follows the moved row', M.parked[0]._k === '1.0' && M.parked[0].section === 'B');
+    ok('later sibling shifts up',            M.parked[1]._k === '0.1');
+
+    // 4. addRow after a delete gives a fresh number, never a duplicate
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1,2,3]);
+    M.sections[0].rows.splice(0,1);
+    ok('nextN skips used numbers', nextN(M.sections[0]) === 4);
+
+    // 5. new column keys are unique across every section, and land before the detail column
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]);
+    const c = addCol(1, 'date');
+    ok('new key avoids col1 in another section', c.f === 'col2');
+    ok('new column lands before detail', M.sections[1].cols[M.sections[1].cols.length-1].f === 'detail');
+
+    // 6. delete refuses on the load-bearing columns; moveCol stays inside the movable band
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]);
+    const s0 = M.sections[0];
+    ok('delCol refuses the decision column', delCol(0, s0.cols.findIndex(x=>x.f==='decision')) === false);
+    ok('delCol refuses #',                   delCol(0, 0) === false);
+    ok('delCol refuses topic',               delCol(0, 1) === false);
+    ok('delCol allows a custom column',      delCol(0, s0.cols.findIndex(x=>x.f==='col1')) !== false
+                                             && !('col1' in s0.rows[0]));
+    ok('moveCol will not pass #',            moveCol(0, 1, -1) === false);
+    ok('moveCol will not pass detail',       moveCol(0, s0.cols.length-2, 1) === false);
+  } catch(e){ fails++; console.error('FAIL threw:', e); }
+  finally{
+    window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;
+  }
+  console.log(fails ? fails + ' FAILED' : 'all self-checks passed');
+}
 
 render();
 </script>

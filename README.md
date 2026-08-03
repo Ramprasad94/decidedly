@@ -18,7 +18,7 @@ I built it because facilitating a requirements call while also typing into a spr
 
 ## Get it
 
-It's one self-contained file, `board.html` (~86 KB). The model, CSS, and JavaScript are all inlined; there's no build step, no dependencies, and no network calls in it, so nothing leaves your machine after it loads. That's the point: it runs on a locked-down client laptop with no admin rights.
+It's one self-contained file, `board.html` (~111 KB). The model, CSS, and JavaScript are all inlined; there's no build step, no dependencies, and no network calls in it, so nothing leaves your machine after it loads. That's the point: it runs on a locked-down client laptop with no admin rights.
 
 - **In your browser:** [www.ramprasadbommaganty.com/decidedly/board.html](https://www.ramprasadbommaganty.com/decidedly/board.html)
 - **Offline:** download `board.html` from the [latest release](https://github.com/Ramprasad94/decidedly/releases/latest) and double-click it.
@@ -48,6 +48,9 @@ git clone https://github.com/Ramprasad94/decidedly.git
 | **Progress meter** | Fraction of rows resolved, live in the header. When everything's resolved, a banner confirms the session's captured. |
 | **Sequence diagram** | A `sequence` section draws a live lane diagram from a table of steps and redraws as you edit them. Download it as a PNG with the ⬇ button, or export to Excel as a From / To / Message sheet. |
 | **Screens** | A `screens` section is a captioned screenshot gallery. Add an image or paste one (Ctrl / ⌘ + V); it inlines into the file. |
+| **Your own columns** | In Edit mode, **+ text col** and **+ date col** on any grid section. Rename the header in place, reorder with ‹ ›, delete with ×. They flow into every export on their own. |
+| **Dates** | A date column is a native picker, so the room stores one format instead of "next Tue". Excel keeps ISO so it sorts; the board, PDF and copy summary show your locale. |
+| **Move a row** | A "move to…" picker relocates a row to another grid section. If the destination has no column for something the row carries, it names what will be dropped first. |
 | **Detail rows** | Long reasoning tucks behind a "▸ detail" toggle instead of bloating the cell. Still exported. |
 | **Exit criteria** | Each section carries its "Leaving with" chips — the conditions for calling that topic done. |
 | **Branding** | A brand-colour swatch drives the accents; two logo slots (your firm, the client) inline into the file for a co-branded deliverable. |
@@ -88,7 +91,7 @@ Open `board.html` and find the `<script type="application/json" id="model">` blo
 }
 ```
 
-- **`cols`** defines a section's grid. `"edit": true` makes a cell inline-editable; `"pick": "decision"` turns it into a click-to-cycle chip driven by `vocab.decision`; `"detail": true` moves the column behind the expand toggle.
+- **`cols`** defines a section's grid. `"edit": true` makes a cell inline-editable; `"pick": "decision"` turns it into a click-to-cycle chip driven by `vocab.decision`; `"type": "date"` makes it a native date picker storing ISO `YYYY-MM-DD`; `"detail": true` moves the column behind the expand toggle. Columns added in Edit mode get keys `col1`, `col2`… unique across the whole board, so a row moved between sections is never matched to an unrelated column of the same name.
 - **`fill`** names the column that drives a row's colour and counts toward the meter — usually the decision column.
 - **`vocab.tone`** maps each pick-list value to `done` (filled ✓), `ok` (outline), `warn` (blue — needs attention), or nothing (open). The `done`/`ok` states follow the brand accent (amber by default); change the palette via the `--accent`, `--warn`, and `--danger` CSS variables near the top of the `<style>` block.
 
