@@ -1525,7 +1525,12 @@ function exportHtml(){
   doc.setAttribute('data-snapshot', '1');   // a filled snapshot is finished work, not a first run — never show the welcome bar
   // Never ship the denylist to a client: it's a plaintext list of your internal vocabulary.
   const clean = { ...M }; delete clean.leaks; delete clean['//leaks'];
-  doc.querySelector('#model').textContent = '\n' + JSON.stringify(clean, null, 2) + '\n';
+  // The model lands in raw script text, which outerHTML serialises verbatim — it escapes nothing.
+  // Escape `<` itself, not `</`. A close tag typed into a cell ends the block early and the rest of
+  // the model is lost; a comment-open followed by a script tag is worse — it swallows our own
+  // closing tag and every line after it, so the snapshot opens blank. Escaping `</` misses that
+  // second one. JSON.parse turns < back into `<`, so cell text round-trips byte for byte.
+  doc.querySelector('#model').textContent = '\n' + JSON.stringify(clean, null, 2).replace(/</g, '\\u003c') + '\n';
   // The snapshot's embedded model now differs from any viewer's saved :src stamp, so the load
   // guard above makes a fresh open show this frozen state rather than their old localStorage.
   download(slug() + '-snapshot.html', new Blob(['<!doctype html>\n' + doc.outerHTML], {type:'text/html'}));
@@ -1739,6 +1744,17 @@ if(location.hash === '#selftest'){
                                              && !('col1' in s0.rows[0]));
     ok('moveCol will not pass #',            moveCol(0, 1, -1) === false);
     ok('moveCol will not pass detail',       moveCol(0, s0.cols.length-2, 1) === false);
+
+    // 7. Save HTML writes the model into raw script text, which the HTML serialiser leaves
+    //    verbatim. Each hazard is tested ALONE: a payload carrying both parses fine, because the
+    //    comment state absorbs the close tag — a combined-only test passes while broken.
+    //    The `<` in these literals must stay written as \x3c. Spelling them out would end THIS
+    //    script block and take the rest of the file with it — the very bug being tested.
+    const enc = o => JSON.stringify(o).replace(/</g, '\\u003c');
+    const closeTag = 'a \x3c/script> b', comment = 'a \x3c!--\x3cscript> b';
+    ok('close tag escaped', !enc({v:closeTag}).includes('<'));
+    ok('comment escaped',   !enc({v:comment}).includes('<'));
+    ok('text round-trips',  JSON.parse(enc({v:closeTag + comment})).v === closeTag + comment);
   } catch(e){ fails++; console.error('FAIL threw:', e); }
   finally{
     window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;

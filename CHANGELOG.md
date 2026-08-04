@@ -3,6 +3,17 @@
 All notable changes to **Decidedly** are recorded here. The tool is a single
 file (`board.html`); each version is a self-contained release of that file.
 
+## v1.3.1 — 2026-08-03
+
+### Fixed
+- **Typing `</script>` into a cell no longer truncates the HTML snapshot.** Every
+  row after it used to vanish from the exported file, and the board only failed
+  to open once the recipient tried — the export itself said "✓ Saved".
+- **Typing `<!--<script>` into a cell no longer produces a blank snapshot.** The
+  exported file swallowed the rest of itself, so it opened dead: no board, no
+  rows, nothing to recover. Any text you type now survives the round-trip
+  exactly as you typed it.
+
 ## v1.3 — 2026-08-03
 
 ### Added
