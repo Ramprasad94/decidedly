@@ -753,9 +753,16 @@ function tone(section, r){ return (M.vocab.tone || {})[r[section.fill]] || 'open
 function cell(s, si, r, ri, col){
   const path = `sections.${si}.rows.${ri}.${col.f}`, v = r[col.f];
   if(col.f === 'n') return `<td class="n">${esc(v)}</td>`;
-  if(col.pick){                                   // decision chip
-    const t = (M.vocab.tone || {})[v] || 'open';
-    return `<td><span class="chip ${t}" role="button" tabindex="0" aria-pressed="${t!=='open'}" aria-label="Decision: ${esc(v||'not set')}" data-pick="${si}.${ri}.${col.f}.${col.pick}" title="${esc(M.vocab.help||'')}">${esc(v)}</span></td>`;
+  if(col.pick){                                   // pick-list chip — col.pick names the vocab list it cycles
+    // "open" means UNSET — it mutes the chip and prints the "＋ set" placeholder. It used to be the
+    // fallback for "no tone entry", which was the same thing while decision was the only list and
+    // every value had a tone. A Module value has none, and rendered as "＋ setBilling".
+    const t = String(v||'').trim() ? ((M.vocab.tone || {})[v] || '') : 'open';
+    // The label and tooltip come from the COLUMN, not from "decision": a Module chip announcing
+    // itself as "Decision: Billing" to a screen reader is simply wrong. vocab.help describes the
+    // decision cycle specifically, so only that list gets it.
+    const tip = col.pick === 'decision' ? (M.vocab.help || '') : `Click to cycle the ${col.h} list.`;
+    return `<td><span class="chip ${t}" role="button" tabindex="0" aria-pressed="${t!=='open'}" aria-label="${esc(col.h)}: ${esc(v||'not set')}" data-pick="${si}.${ri}.${col.f}.${col.pick}" title="${esc(tip)}">${esc(v)}</span></td>`;
   }
   if(col.detail) return '';                        // detail lives behind the row toggle
   // date column — a native picker, so the whole room stores one format instead of "next Tue" / "12/9".
