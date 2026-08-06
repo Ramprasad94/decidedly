@@ -392,6 +392,7 @@
   table.seq{font-size:13px}
   table.seq th{background:transparent}
   table.seq select{font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); max-width:100%}
+  td.steptools{white-space:nowrap}   /* ▲ ▼ × stay on one line as the message column takes the slack */
   .actorbar .actor{display:inline-flex; align-items:center; gap:2px; background:var(--chip); border:1px solid var(--line); border-radius:16px; padding:2px 6px 2px 10px}
 
   /* parked list */
@@ -477,6 +478,11 @@
     .dt[value=""]{visibility:hidden}
     body{background:#fff}
     main{margin:12px auto; max-width:none}
+    /* On screen a wide diagram scrolls; on paper overflow-x:auto just CLIPS, so the right-hand
+       actors fell off the page edge. Let the viewBox scale the whole thing down to the page width
+       instead — smaller, but nothing lost. A diagram that already fitted is untouched. */
+    .fig{overflow:visible}
+    .fig svg{max-width:100% !important; min-width:0 !important; height:auto}   /* the on-screen scroll floor must not force an overflow on paper */
   }
 </style>
 
@@ -839,17 +845,57 @@ function grid(s, si){
 }
 
 /* ---- render: sequence section (live diagram from a table of steps) ---- */
+/* Measure text instead of guessing at it. SVG <text> neither wraps nor shrinks, so any geometry
+   that ignores label length clips the label — which is exactly what this used to do. One canvas
+   context, kept: seqSvg runs on every render(). Canvas won't take a CSS variable, so --sans has to
+   be resolved before it reaches the font string. */
+let seqCtx;
+function textW(t, font){
+  seqCtx = seqCtx || document.createElement('canvas').getContext('2d');
+  seqCtx.font = font;
+  return seqCtx.measureText(String(t == null ? '' : t)).width;
+}
+
 function seqSvg(s){
   const A = (s.actors && s.actors.length) ? s.actors : ['Actor'];
   const steps = s.steps || [], N = A.length;
-  const colW = 175, padX = 78, W = padX*2 + (N-1)*colW || 260;
+  const sans = getComputedStyle(document.documentElement).getPropertyValue('--sans').trim() || 'sans-serif';
+  const nameFont = `600 12px ${sans}`, msgFont = `11.5px ${sans}`;
+  const span = st => Math.abs(Math.max(0, Math.min(N-1, +st.to||0)) - Math.max(0, Math.min(N-1, +st.from||0)));
+
+  /* 175 and 78 were the whole geometry: a width derived from the actor count, with message length
+     never entering it. They are now FLOORS, so the diagram only ever grows — a board whose labels
+     already fitted renders exactly as it did before, and nothing re-flows on upgrade. */
+  const boxW = A.map(a => Math.max(144, textW(a, nameFont) + 24));   // an actor name never leaves its box
+  let colW = 175, padX = 78;
+  for(let i = 0; i < N-1; i++)                                       // ...and two boxes never touch
+    colW = Math.max(colW, (boxW[i] + boxW[i+1])/2 + 12);
+  // A label centred on its span fits inside that span once the span is at least as wide, and every
+  // span lies between the outer lifelines — so this is also what keeps a message off both edges.
+  // Spanning n gaps only asks width/n of each, which handles a non-adjacent from/to without a solver.
+  steps.forEach(st => { const g = span(st); if(g) colW = Math.max(colW, textW(st.msg, msgFont)/g); });
+  colW = Math.ceil(colW);
+
+  A.forEach((a,i) => padX = Math.max(padX, boxW[i]/2 - i*colW, boxW[i]/2 - (N-1-i)*colW));
+  // A self-message is the one label NOT centred on a span: it hangs off the loop to the right, so on
+  // the last actor it had only padX-46 px of room and rendered as a single truncated word.
+  steps.forEach(st => { if(span(st)) return;
+    const i = Math.max(0, Math.min(N-1, +st.from||0));
+    padX = Math.max(padX, 46 + textW(st.msg, msgFont) - (N-1-i)*colW); });
+  padX = Math.ceil(padX);
+
+  const W = padX*2 + (N-1)*colW || 260;
   const x = i => padX + i*colW;
   const TOP = 46, RH = 44, H = TOP + steps.length*RH + 22;
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" font-family="var(--sans)">
+  /* width:100% alone means the SVG can never overflow .fig, so a wide diagram silently SCALES
+     rather than scrolling — trading a clipped label for an unreadable one. The min-width is the
+     floor on that scaling: shrink to fit while the text stays legible (11.5px × 0.8 ≈ 9px), then
+     stop and let .fig{overflow-x:auto} take over. A diagram that already fitted never reaches it. */
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px; min-width:${Math.round(W*0.8)}px" font-family="var(--sans)">
     <defs><marker id="sa" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
       <path d="M0,0 L7,3 L0,6 Z" fill="currentColor"/></marker></defs>`;
   A.forEach((a,i) => {
-    svg += `<rect x="${x(i)-72}" y="8" width="144" height="26" rx="6" style="fill:var(--accent-soft);stroke:var(--line)"/>
+    svg += `<rect x="${x(i)-boxW[i]/2}" y="8" width="${boxW[i]}" height="26" rx="6" style="fill:var(--accent-soft);stroke:var(--line)"/>
       <text x="${x(i)}" y="25" text-anchor="middle" font-size="12" font-weight="600" fill="currentColor">${esc(a)}</text>
       <line x1="${x(i)}" y1="36" x2="${x(i)}" y2="${H-12}" stroke="currentColor" stroke-opacity=".22" stroke-dasharray="3 3"/>`;
   });
@@ -903,6 +949,12 @@ function seqPng(si){
   img.src = url;
 }
 
+/* Reorder controls for a step. Suppressed at the ends, like the column and row arrows. These sit
+   beside the × and are NOT gated on Edit mode, because the step table isn't either — from/to, the
+   message and × are live at all times; only the actor bar is edit-only. */
+const stepArrow = (si, ri, d, ch, title, show) => show
+  ? `<button class="mini" data-stepmove="${si}.${ri}.${d}" title="${title}">${ch}</button>` : '';
+
 function sequence(s, si){
   const A = s.actors || [];
   const opts = sel => A.map((a,i) => `<option value="${i}"${i===(+sel||0)?' selected':''}>${esc(a)}</option>`).join('');
@@ -910,7 +962,9 @@ function sequence(s, si){
       <td><select data-seq="${si}.${ri}.from">${opts(st.from)}</select></td>
       <td><select data-seq="${si}.${ri}.to">${opts(st.to)}</select></td>
       <td>${cew(`sections.${si}.steps.${ri}.msg`, st.msg, 'message')}</td>
-      <td><button class="mini del" data-delstep="${si}.${ri}" title="delete step">×</button></td>
+      <td class="steptools">${stepArrow(si, ri, -1, '▲', 'move step up', ri > 0)}${
+        stepArrow(si, ri, 1, '▼', 'move step down', ri < (s.steps||[]).length - 1)
+      }<button class="mini del" data-delstep="${si}.${ri}" title="delete step">×</button></td>
     </tr>`).join('');
   const actorbar = UI.edit ? `<div class="ec actorbar"><span class="lbl">Actors</span>${
       A.map((a,ai) => `<span class="actor">${ce(`sections.${si}.actors.${ai}`, a, 'name')}${delBtn('delactor', si+'.'+ai, 'remove actor')}</span>`).join('')
@@ -918,7 +972,7 @@ function sequence(s, si){
   return `<div class="fig" data-fig="${si}">${seqSvg(s)}</div>
     <div class="ec"><button class="mini" data-pngseq="${si}" title="Download this diagram as a PNG">⬇ PNG</button></div>${actorbar}
     <div class="seqwrap"><table class="seq"><thead><tr>
-      <th style="width:160px">From</th><th style="width:160px">To</th><th>Message</th><th style="width:34px"></th>
+      <th style="width:160px">From</th><th style="width:160px">To</th><th>Message</th><th style="width:96px"></th>
     </tr></thead><tbody>${rows}</tbody></table>
     <div class="ec"><button class="add" data-addstep="${si}">+ step</button></div></div>`;
 }
@@ -1343,6 +1397,10 @@ function bind(){
   on('data-delclose',v  => { const [si,ci] = v.split('.').map(Number); M.sections[si].close.splice(ci,1); });
   on('data-addstep', si => { const s = M.sections[+si]; (s.steps = s.steps||[]).push({from:0, to:Math.min(1,(s.actors||[]).length-1), msg:''}); });
   on('data-delstep', v  => { const [si,ri] = v.split('.').map(Number); M.sections[si].steps.splice(ri,1); });
+  // A plain swap — unlike moveRowAt, which carries UI.detail and the parked back-references and has
+  // to skip filtered-out neighbours. Steps are keyed by nothing and no filter hides them, so there
+  // is genuinely nothing else to repair here.
+  on('data-stepmove', v => { const [si,ri,d] = v.split('.').map(Number); return moveStep(si, ri, d); });
   // pick-list reorder / add / delete, per list (index 0 = the "" unset state, kept pinned at the front)
   on('data-vmove', p => { const [name,i,dir] = splitList(p); const d = M.vocab[name]||[]; const j = i + dir;
     if(j < 1 || j >= d.length) return false; [d[i], d[j]] = [d[j], d[i]]; });
@@ -1402,6 +1460,15 @@ function moveRowAt(si, ri, d){
   // Only if the section still HAS a "#" column — delCol allows deleting it (topic, heard and the
   // fill column are the locked ones), and seeding r.n on a section without it invents a stray key.
   if(s.cols.some(c => c.f === 'n')) s.rows.forEach((r, i) => r.n = i + 1);
+}
+
+/* Reorder a step within its sequence. Deliberately not moveRowAt: a step carries no index-keyed
+   state (no drawer, no parked back-reference) and no filter can hide one, so the swap IS the whole
+   operation. from/to are actor indices and travel with the step untouched. */
+function moveStep(si, ri, d){
+  const st = M.sections[si].steps || [], j = ri + d;
+  if(j < 0 || j >= st.length) return false;                 // already the first or last step
+  [st[ri], st[j]] = [st[j], st[ri]];
 }
 
 // UI.detail is keyed "sectionIdx.rowIdx" and persisted, so after a splice a stale key opens an
@@ -2030,6 +2097,51 @@ if(location.hash === '#selftest'){
     UI.detail = dropIdx(UI.detail, 0); UI.close = dropIdx(UI.close, 0);
     ok('the deleted section drops its drawers', UI.detail['0.0'] === 'lives' && !('1.0' in UI.detail));
     ok('and its ticked exit criteria',          UI.close['0.0']  === 'lives' && !('1.0' in UI.close));
+
+    /* 15. the diagram is sized from its labels. SVG text neither wraps nor shrinks, so the old
+       width — actor count only — clipped anything longer than the room it happened to leave.
+       Asserted as invariants, never as pixel counts: this harness runs in whichever browser opens
+       the file, and the font stack decides the numbers. */
+    const seqOf = (actors, steps) => ({actors, steps});
+    const vbW = svg => +/viewBox="0 0 (\d+)/.exec(svg)[1];
+    const sans = getComputedStyle(document.documentElement).getPropertyValue('--sans').trim() || 'sans-serif';
+    const msgFont = `11.5px ${sans}`, nameFont = `600 12px ${sans}`;
+
+    const tiny = seqOf(['A','B'], [{from:0, to:1, msg:'ok'}]);
+    const wide = seqOf(['A','B'], [{from:0, to:1, msg:'a message far longer than the old fixed column width ever allowed for'}]);
+    ok('a long message widens the diagram', vbW(seqSvg(wide)) > vbW(seqSvg(tiny)));
+    ok('short labels keep the old width',   vbW(seqSvg(tiny)) === 78*2 + 175);   // the floor: never narrower than before
+
+    // a self-message hangs off its loop to the RIGHT, so on the last actor it had padX-46 px
+    const selfMsg = 'a self-message on the last actor, long enough to run off the old right edge';
+    const sv1 = seqSvg(seqOf(['A','B'], [{from:1, to:1, msg:selfMsg}]));
+    const sx = +/<text x="([\d.]+)" y="[\d.]+" font-size="11.5"/.exec(sv1)[1];
+    ok('a self-message on the last actor fits', sx + textW(selfMsg, msgFont) <= vbW(sv1));
+
+    // a right-to-left message is centred on its span and used to spill past x=0
+    const backMsg = 'a right to left message near the first actor that used to lose its opening words';
+    const sv2 = seqSvg(seqOf(['A','B'], [{from:1, to:0, msg:backMsg}]));
+    const mx = +/<text x="([\d.]+)" y="[\d.]+" text-anchor="middle" font-size="11.5"/.exec(sv2)[1];
+    ok('a centred message clears both edges', mx - textW(backMsg, msgFont)/2 >= 0
+                                              && mx + textW(backMsg, msgFont)/2 <= vbW(sv2));
+
+    // an actor name is the same bug one row up: a fixed 144px box it could simply walk out of
+    const longName = 'An actor with a decidedly long name';
+    const sv3 = seqSvg(seqOf([longName, 'B'], [{from:0, to:1, msg:'x'}]));
+    const boxes = [...sv3.matchAll(/<rect x="([-\d.]+)" y="8" width="([\d.]+)"/g)].map(m => [+m[1], +m[2]]);
+    ok('a long actor name widens its box', boxes[0][1] >= textW(longName, nameFont) + 24);
+    ok('actor boxes never overlap',        boxes[0][0] + boxes[0][1] <= boxes[1][0]);
+
+    // 16. reorder a step inside its sequence — a plain swap, since nothing is keyed to step index
+    M = fixture(); UI = DEFAULT_UI();
+    M.sections.push({ id:'q', title:'Q', kind:'sequence', actors:['A','B'],
+      steps:[{from:0,to:1,msg:'one'}, {from:0,to:1,msg:'two'}, {from:1,to:0,msg:'three'}] });
+    const qi = M.sections.length - 1;
+    ok('the step moves up',        moveStep(qi, 2, -1) !== false
+                                   && M.sections[qi].steps.map(x => x.msg).join() === 'one,three,two');
+    ok('from/to travel with it',   M.sections[qi].steps[1].from === 1 && M.sections[qi].steps[1].to === 0);
+    ok('refuses past the first',   moveStep(qi, 0, -1) === false);
+    ok('refuses past the last',    moveStep(qi, 2, 1) === false);
   } catch(e){ fails++; console.error('FAIL threw:', e); }
   finally{
     window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;
