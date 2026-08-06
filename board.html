@@ -392,6 +392,7 @@
   table.seq{font-size:13px}
   table.seq th{background:transparent}
   table.seq select{font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink); max-width:100%}
+  td.steptools{white-space:nowrap}   /* ▲ ▼ × stay on one line as the message column takes the slack */
   .actorbar .actor{display:inline-flex; align-items:center; gap:2px; background:var(--chip); border:1px solid var(--line); border-radius:16px; padding:2px 6px 2px 10px}
 
   /* parked list */
@@ -943,6 +944,12 @@ function seqPng(si){
   img.src = url;
 }
 
+/* Reorder controls for a step. Suppressed at the ends, like the column and row arrows. These sit
+   beside the × and are NOT gated on Edit mode, because the step table isn't either — from/to, the
+   message and × are live at all times; only the actor bar is edit-only. */
+const stepArrow = (si, ri, d, ch, title, show) => show
+  ? `<button class="mini" data-stepmove="${si}.${ri}.${d}" title="${title}">${ch}</button>` : '';
+
 function sequence(s, si){
   const A = s.actors || [];
   const opts = sel => A.map((a,i) => `<option value="${i}"${i===(+sel||0)?' selected':''}>${esc(a)}</option>`).join('');
@@ -950,7 +957,9 @@ function sequence(s, si){
       <td><select data-seq="${si}.${ri}.from">${opts(st.from)}</select></td>
       <td><select data-seq="${si}.${ri}.to">${opts(st.to)}</select></td>
       <td>${cew(`sections.${si}.steps.${ri}.msg`, st.msg, 'message')}</td>
-      <td><button class="mini del" data-delstep="${si}.${ri}" title="delete step">×</button></td>
+      <td class="steptools">${stepArrow(si, ri, -1, '▲', 'move step up', ri > 0)}${
+        stepArrow(si, ri, 1, '▼', 'move step down', ri < (s.steps||[]).length - 1)
+      }<button class="mini del" data-delstep="${si}.${ri}" title="delete step">×</button></td>
     </tr>`).join('');
   const actorbar = UI.edit ? `<div class="ec actorbar"><span class="lbl">Actors</span>${
       A.map((a,ai) => `<span class="actor">${ce(`sections.${si}.actors.${ai}`, a, 'name')}${delBtn('delactor', si+'.'+ai, 'remove actor')}</span>`).join('')
@@ -958,7 +967,7 @@ function sequence(s, si){
   return `<div class="fig" data-fig="${si}">${seqSvg(s)}</div>
     <div class="ec"><button class="mini" data-pngseq="${si}" title="Download this diagram as a PNG">⬇ PNG</button></div>${actorbar}
     <div class="seqwrap"><table class="seq"><thead><tr>
-      <th style="width:160px">From</th><th style="width:160px">To</th><th>Message</th><th style="width:34px"></th>
+      <th style="width:160px">From</th><th style="width:160px">To</th><th>Message</th><th style="width:96px"></th>
     </tr></thead><tbody>${rows}</tbody></table>
     <div class="ec"><button class="add" data-addstep="${si}">+ step</button></div></div>`;
 }
@@ -1383,6 +1392,10 @@ function bind(){
   on('data-delclose',v  => { const [si,ci] = v.split('.').map(Number); M.sections[si].close.splice(ci,1); });
   on('data-addstep', si => { const s = M.sections[+si]; (s.steps = s.steps||[]).push({from:0, to:Math.min(1,(s.actors||[]).length-1), msg:''}); });
   on('data-delstep', v  => { const [si,ri] = v.split('.').map(Number); M.sections[si].steps.splice(ri,1); });
+  // A plain swap — unlike moveRowAt, which carries UI.detail and the parked back-references and has
+  // to skip filtered-out neighbours. Steps are keyed by nothing and no filter hides them, so there
+  // is genuinely nothing else to repair here.
+  on('data-stepmove', v => { const [si,ri,d] = v.split('.').map(Number); return moveStep(si, ri, d); });
   // pick-list reorder / add / delete, per list (index 0 = the "" unset state, kept pinned at the front)
   on('data-vmove', p => { const [name,i,dir] = splitList(p); const d = M.vocab[name]||[]; const j = i + dir;
     if(j < 1 || j >= d.length) return false; [d[i], d[j]] = [d[j], d[i]]; });
@@ -1442,6 +1455,15 @@ function moveRowAt(si, ri, d){
   // Only if the section still HAS a "#" column — delCol allows deleting it (topic, heard and the
   // fill column are the locked ones), and seeding r.n on a section without it invents a stray key.
   if(s.cols.some(c => c.f === 'n')) s.rows.forEach((r, i) => r.n = i + 1);
+}
+
+/* Reorder a step within its sequence. Deliberately not moveRowAt: a step carries no index-keyed
+   state (no drawer, no parked back-reference) and no filter can hide one, so the swap IS the whole
+   operation. from/to are actor indices and travel with the step untouched. */
+function moveStep(si, ri, d){
+  const st = M.sections[si].steps || [], j = ri + d;
+  if(j < 0 || j >= st.length) return false;                 // already the first or last step
+  [st[ri], st[j]] = [st[j], st[ri]];
 }
 
 // UI.detail is keyed "sectionIdx.rowIdx" and persisted, so after a splice a stale key opens an
