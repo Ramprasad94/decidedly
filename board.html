@@ -782,6 +782,12 @@ function rowTools(s, si, r, ri){
     ? `<button class="mini on" data-park="${si}.${ri}" title="already parked — click to unpark">✓ parked</button>`
     : `<button class="mini" data-park="${si}.${ri}" title="move to the parking lot">park</button>`);
   if(UI.edit){
+    // Reorder within the table. Suppressed at the ends of what is CURRENTLY SHOWN, not of the
+    // model — under a filter the neighbouring index may be a hidden row (see moveRowAt).
+    const vis = visibleRows(s), at = vis.indexOf(ri);
+    const arrow = (d, ch, t) => (at + d >= 0 && at + d < vis.length)
+      ? `<button class="mini" data-rowmove="${si}.${ri}.${d}" title="${t}">${ch}</button>` : '';
+    bits.push(arrow(-1, '↑', 'move row up') + arrow(1, '↓', 'move row down'));
     bits.push(`<button class="mini del" data-delrow="${si}.${ri}" title="delete this row">× row</button>`);
     // move to another grid section (sequence/screens sections have no rows, so they're not targets)
     const targets = M.sections.map((t, ti) => ({t, ti})).filter(x => x.t.rows && x.ti !== si);
@@ -827,7 +833,8 @@ function grid(s, si){
   }).join('');
   const addRow = UI.edit ? `<div class="ec"><button class="add" data-addrow="${si}">+ row</button>`
     + `<button class="add" data-addcol="${si}.text">+ text col</button>`
-    + `<button class="add" data-addcol="${si}.date">+ date col</button></div>` : '';
+    + `<button class="add" data-addcol="${si}.date">+ date col</button>`
+    + `<button class="add" data-addcol="${si}.pick">+ pick col</button></div>` : '';
   return `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${addRow}`;
 }
 
@@ -968,12 +975,17 @@ function sectionCard(s, si){
     const addClose = UI.edit ? `<button class="add" data-addclose="${si}">+ criterion</button>` : '';
     close = `<div class="close"><span class="lbl">Leaving with</span>${chips}${addClose}</div>`;
   }
+  // Reorder arrows. The head's click handler ignores anything inside a button, so these fold nothing.
+  const secMove = UI.edit ? `<span class="colx">`
+    + (si > 0 ? `<button class="x" data-secmove="${si}.-1" title="move section up">▲</button>` : '')
+    + (si < M.sections.length - 1 ? `<button class="x" data-secmove="${si}.1" title="move section down">▼</button>` : '')
+    + `</span>` : '';
   const delSec = UI.edit ? delBtn('delsec', si, 'delete this section') : '';
   return `<section class="card ${(!printAll && UI.shut[s.id])?'shut':''}" data-card="${s.id}">
     <div class="head" data-fold="${s.id}"><button type="button" class="chev" data-foldbtn="${s.id}" aria-expanded="${!UI.shut[s.id]}" aria-label="Toggle section">${UI.shut[s.id]?'▸':'▾'}</button>
       <h2 class="h-ttl">${ce(`sections.${si}.title`, s.title, 'section title')}</h2>
       <span class="tag">${ce(`sections.${si}.tag`, s.tag||'', 'tag')}</span>
-      <span class="grow" style="flex:1"></span>${delSec}</div>
+      <span class="grow" style="flex:1"></span>${secMove}${delSec}</div>
     <div class="body">
       ${(s.intro||UI.edit) ? `<div class="intro">${ce(`sections.${si}.intro`, s.intro||'', 'a line on what this section is for')}</div>` : ''}
       ${inner}${close}
@@ -1046,31 +1058,64 @@ function leakBanner(){
 }
 
 // rename a decision value everywhere it's referenced: the pick-list, the tone map, and any row holding it
-function renameVocab(oldV, newV){
-  const d = M.vocab.decision, idx = d.indexOf(oldV);
+/* Every cell bound to a pick list, wherever it lives. Rename and delete both cascade through this.
+   They used to walk s.fill, which is one column per section: a decision column that wasn't the fill
+   column was already missed, and a second list would be missed entirely. */
+function pickCells(name, fn){
+  M.sections.forEach(s => (s.cols||[]).filter(c => c.pick === name).forEach(c =>
+    (s.rows||[]).forEach(r => fn(r, c.f))));
+}
+function renameVocab(name, oldV, newV){
+  const d = M.vocab[name] || [], idx = d.indexOf(oldV);
   if(!newV || oldV === newV || idx < 0 || d.includes(newV)) return;   // ignore blank / no-op / collision
   d[idx] = newV;
-  const t = (M.vocab.tone = M.vocab.tone || {}); if(oldV in t){ t[newV] = t[oldV]; delete t[oldV]; }
-  M.sections.forEach(s => (s.rows||[]).forEach(r => { if(s.fill && r[s.fill] === oldV) r[s.fill] = newV; }));
+  // Tone is keyed by value across all lists, so only the list that owns the tone UI migrates it —
+  // otherwise renaming a Module value would steal the tone off an identically-named decision value.
+  if(name === 'decision'){ const t = (M.vocab.tone = M.vocab.tone || {}); if(oldV in t){ t[newV] = t[oldV]; delete t[oldV]; } }
+  pickCells(name, (r, f) => { if(r[f] === oldV) r[f] = newV; });
 }
-// edit-mode decision pick-list editor: rename / recolour / reorder / add / delete the chip values.
-// The leading "" (the unset state) is pinned at index 0 and hidden from the list.
+// Pick-list editor payloads are "<list>.<index>[.<direction>]". A list name never contains a dot —
+// newVocabName only ever mints listN, and the shipped names are plain words.
+const splitList = v => { const p = v.split('.'); return [p[0], +p[1], +p[2]]; };
+
+/* Every pick list bound to a column somewhere, in section order, "decision" first. A list with no
+   column left pointing at it is dead weight — delCol drops it — so this is also the live set. */
+function pickLists(){
+  const used = M.sections.flatMap(s => (s.cols||[]).filter(c => c.pick).map(c => c.pick));
+  return [...new Set(['decision', ...used])].filter(name => Array.isArray(M.vocab[name]));
+}
+// The list name ("decision", "module", "list3") is an internal key. Label the editor with the
+// header of the first column that uses it, so it reads "Module pick-list", not "list3 pick-list".
+function pickLabel(name){
+  for(const s of M.sections) for(const c of (s.cols||[])) if(c.pick === name && String(c.h||'').trim()) return c.h;
+  return name === 'decision' ? 'Decision' : name;
+}
+
+// edit-mode pick-list editor: rename / recolour / reorder / add / delete the chip values, one block
+// per list in use. The leading "" (the unset state) is pinned at index 0 and hidden from the list.
 function pillEditor(){
   if(!UI.edit) return '';
   // labels describe the visual treatment, not a colour — the accent (outline / filled) follows the
   // brand swatch, so naming a colour here would go stale the moment the brand changes.
   const toneName = { open:'neutral', warn:'attention', ok:'outline', done:'filled ✓' };
   const toneSel = cur => ['open','warn','ok','done'].map(t => `<option value="${t}"${t===cur?' selected':''}>${toneName[t]}</option>`).join('');
-  const rows = (M.vocab.decision||[]).map((v,i) => ({v,i})).filter(x => x.v !== '').map(({v,i}) => `<div class="pill-row">
-      <span class="ce" contenteditable="true" data-vocab="${i}" data-ph="value">${esc(v)}</span>
-      <select data-vtone="${esc(v)}" title="colour / meter tone">${toneSel((M.vocab.tone||{})[v]||'open')}</select>
-      <button class="mini" data-vmove="${i}.-1" title="move up">↑</button>
-      <button class="mini" data-vmove="${i}.1" title="move down">↓</button>
-      <button class="x" data-vdel="${i}" title="remove value">×</button>
-    </div>`).join('');
-  return `<div class="editbar pill-ed"><span class="lbl">Decision pick-list</span>
-    <div class="pill-rows">${rows}</div>
-    <button class="add" data-vadd="1">＋ value</button></div>`;
+  return pickLists().map(name => {
+    /* ponytail: tone is offered on the decision list only. M.vocab.tone is a flat value→tone map
+       shared by every list, and tone() colours a ROW from its fill column — so setting a tone on a
+       Module value named the same as a decision value would recolour unrelated rows. Other lists
+       render neutral. Upgrade path if colour is ever wanted: key tone per list, tone[name][value]. */
+    const tone = name === 'decision';
+    const rows = (M.vocab[name]||[]).map((v,i) => ({v,i})).filter(x => x.v !== '').map(({v,i}) => `<div class="pill-row">
+        <span class="ce" contenteditable="true" data-vocab="${name}.${i}" data-ph="value">${esc(v)}</span>
+        ${tone ? `<select data-vtone="${esc(v)}" title="colour / meter tone">${toneSel((M.vocab.tone||{})[v]||'open')}</select>` : ''}
+        <button class="mini" data-vmove="${name}.${i}.-1" title="move up">↑</button>
+        <button class="mini" data-vmove="${name}.${i}.1" title="move down">↓</button>
+        <button class="x" data-vdel="${name}.${i}" title="remove value">×</button>
+      </div>`).join('');
+    return `<div class="editbar pill-ed"><span class="lbl">${esc(pickLabel(name))} pick-list</span>
+      <div class="pill-rows">${rows}</div>
+      <button class="add" data-vadd="${name}">＋ value</button></div>`;
+  }).join('');
 }
 // edit-mode logo upload/clear controls (shown inside the edit bar)
 function logoControls(){
@@ -1234,10 +1279,10 @@ function bind(){
   document.querySelectorAll('[data-addshot]').forEach(el => el.onclick = () => { shotTarget = +el.dataset.addshot; $('#shotfile').click(); });
   document.querySelectorAll('[data-delshot]').forEach(el => el.onclick = () => { const [si,i] = el.dataset.delshot.split('.').map(Number); M.sections[si].shots.splice(i,1); save(false); render(); });
 
-  // decision pick-list editor: rename (blur, cascades) + recolour (tone select)
+  // pick-list editor: rename (blur, cascades) + recolour (tone select, decision list only)
   document.querySelectorAll('[data-vocab]').forEach(el => el.onblur = () => {
-    const i = +el.dataset.vocab, oldV = M.vocab.decision[i], nv = el.innerText.trim();
-    if(nv && nv !== oldV){ renameVocab(oldV, nv); save(false); render(); }
+    const [name, i] = splitList(el.dataset.vocab), oldV = (M.vocab[name]||[])[i], nv = el.innerText.trim();
+    if(nv && nv !== oldV){ renameVocab(name, oldV, nv); save(false); render(); }
   });
   document.querySelectorAll('[data-vtone]').forEach(el => el.onchange = () => {
     (M.vocab.tone = M.vocab.tone || {})[el.dataset.vtone] = el.value; save(); render();
@@ -1275,12 +1320,14 @@ function bind(){
     if(fn(el.getAttribute(attr)) === false) return; save(); render(); });
   on('data-addrow',  si => { const s = M.sections[+si]; const r = {}; s.cols.forEach(c => r[c.f] = c.f==='n' ? nextN(s) : ''); s.rows.push(r); });
   on('data-delrow',  v  => { const [si,ri] = v.split('.').map(Number); M.sections[si].rows.splice(ri,1); fixParked(p => p._k===v ? null : shiftKey(p, si, ri)); clearDetail(si); });
+  on('data-rowmove', v  => { const [si,ri,d] = v.split('.').map(Number); return moveRowAt(si, ri, d); });
   // columns: add / reorder / delete (Edit mode). Headers rename inline via the existing ce() binding.
   on('data-addcol',  v  => { const [si, kind] = v.split('.'); addCol(+si, kind); });
   on('data-cmove',   v  => { const [si,ci,d] = v.split('.').map(Number); return moveCol(si, ci, d); });
   on('data-delcol',  v  => { const [si,ci] = v.split('.').map(Number); return delCol(si, ci); });
   on('data-delsec',  si => { if(!confirm('Delete this whole section and everything in it? This cannot be undone.')) return false;
     si = +si; M.sections.splice(si,1); fixParked(p => { const [ps]=p._k.split('.').map(Number); return ps===si ? null : (ps>si ? {...p, _k:(ps-1)+'.'+p._k.split('.')[1]} : p); }); });
+  on('data-secmove', v  => { const [si,d] = v.split('.').map(Number); return moveSection(si, d); });
   on('data-addsec',  k  => { M.sections.push(k==='seq' ? blankSeq() : k==='screens' ? blankScreens() : blankGrid()); });
   on('data-addopt',  () => { const o = M.spotlight.options; const ids = o.map(x=>x.id); let id='a'; while(ids.includes(id)) id = String.fromCharCode(id.charCodeAt(0)+1); o.push({id, name:'', buys:'', costs:''}); });
   on('data-delopt',  oi => { M.spotlight.options.splice(+oi,1); });
@@ -1288,14 +1335,17 @@ function bind(){
   on('data-delclose',v  => { const [si,ci] = v.split('.').map(Number); M.sections[si].close.splice(ci,1); });
   on('data-addstep', si => { const s = M.sections[+si]; (s.steps = s.steps||[]).push({from:0, to:Math.min(1,(s.actors||[]).length-1), msg:''}); });
   on('data-delstep', v  => { const [si,ri] = v.split('.').map(Number); M.sections[si].steps.splice(ri,1); });
-  // pick-list reorder / add / delete (index 0 = the "" unset state, kept pinned at the front)
-  on('data-vmove', v => { const [i,dir] = v.split('.').map(Number); const d = M.vocab.decision; const j = i + dir;
+  // pick-list reorder / add / delete, per list (index 0 = the "" unset state, kept pinned at the front)
+  on('data-vmove', p => { const [name,i,dir] = splitList(p); const d = M.vocab[name]||[]; const j = i + dir;
     if(j < 1 || j >= d.length) return false; [d[i], d[j]] = [d[j], d[i]]; });
-  on('data-vdel', i => { i = +i; const v = M.vocab.decision[i]; M.vocab.decision.splice(i,1);
-    if(M.vocab.tone) delete M.vocab.tone[v];
-    M.sections.forEach(s => (s.rows||[]).forEach(r => { if(s.fill && r[s.fill] === v) r[s.fill] = ''; })); });
-  on('data-vadd', () => { const d = M.vocab.decision; let k = 'New status', c = 2; while(d.includes(k)) k = 'New status ' + (c++);
-    d.push(k); (M.vocab.tone = M.vocab.tone || {})[k] = 'warn'; });
+  on('data-vdel', p => { const [name,i] = splitList(p); const d = M.vocab[name]||[]; const v = d[i]; d.splice(i,1);
+    // Tone is decision-only (see pillEditor), so only that list has one to clean up.
+    if(name === 'decision' && M.vocab.tone) delete M.vocab.tone[v];
+    pickCells(name, (r, f) => { if(r[f] === v) r[f] = ''; }); });
+  on('data-vadd', name => { const d = M.vocab[name] || (M.vocab[name] = ['']);
+    const stem = name === 'decision' ? 'New status' : 'New value';
+    let k = stem, c = 2; while(d.includes(k)) k = stem + ' ' + (c++);
+    d.push(k); if(name === 'decision') (M.vocab.tone = M.vocab.tone || {})[k] = 'warn'; });
   on('data-addactor',si => { const s = M.sections[+si]; (s.actors = s.actors||[]).push('New actor'); });
   on('data-delactor',v  => { if(!confirm('Remove this actor? Steps that reference it reset to the first actor.')) return false;
     const [si,ai] = v.split('.').map(Number); const s = M.sections[si]; s.actors.splice(ai,1);
@@ -1306,28 +1356,80 @@ function bind(){
 function fixParked(map){ if(!M.parked) return; M.parked = M.parked.map(p => p._k ? map(p) : p).filter(Boolean); }
 function shiftKey(p, si, ri){ const [ps,pr] = p._k.split('.').map(Number); return (ps===si && pr>ri) ? {...p, _k:ps+'.'+(pr-1)} : p; }
 
-// Next free row number. Existing numbers are never rewritten — a detail note saying "see row 3"
-// has to stay true — so this takes max+1 rather than renumbering. Fixes the duplicate that
-// rows.length+1 produced after a delete.
+// Next free row number. A delete never renumbers — this takes max+1, which fixes the duplicate
+// rows.length+1 produced after a delete, at the cost of leaving a gap (1, 3, 4).
+// moveRowAt IS allowed to renumber: "#" reads as an ordinal, so a reorder that left it out of
+// sequence would look broken. Row identity is the topic/ID column, which travels with the row.
 function nextN(s){ return Math.max(0, ...(s.rows||[]).map(r => +r.n || 0)) + 1; }
+
+/* Reorder a row inside its own table.
+
+   The neighbour is the neighbour ON SCREEN. rowVisible() hides rows under the Unresolved/Parked
+   filter while ri stays the true model index, so a naive ri±1 swap trades places with a row that
+   isn't displayed — the click reads as doing nothing, or the row appears to jump two places. Same
+   band-of-eligible-indices shape as moveCol/movableCols. */
+function visibleRows(s){ return (s.rows||[]).map((r,i) => i).filter(i => rowVisible(s, s.rows[i])); }
+
+/* UI.detail and the parked back-refs are keyed "sectionIdx.rowIdx" and persisted, so they travel
+   with the swap — otherwise the wrong row's drawer springs open, and a parked follow-up points at
+   a different row and rides into the exports that way. Mirrors swapIdx(), which swaps the SECTION
+   segment; this one swaps the ROW segment within a single section. */
+function swapRowState(si, a, b){
+  const swap = r => r === a ? b : r === b ? a : r;
+  const out = {};
+  Object.keys(UI.detail || {}).forEach(k => {
+    const [s, r] = k.split('.').map(Number);
+    out[s === si ? s + '.' + swap(r) : k] = UI.detail[k];
+  });
+  UI.detail = out;
+  fixParked(p => { const [s, r] = p._k.split('.').map(Number);
+    return s === si ? {...p, _k: s + '.' + swap(r)} : p; });
+}
+
+function moveRowAt(si, ri, d){
+  const s = M.sections[si], m = visibleRows(s), at = m.indexOf(ri), j = m[at + d];
+  if(at < 0 || j === undefined) return false;              // already at the top or bottom of what's shown
+  [s.rows[ri], s.rows[j]] = [s.rows[j], s.rows[ri]];
+  swapRowState(si, ri, j);
+  // Only if the section still HAS a "#" column — delCol allows deleting it (topic, heard and the
+  // fill column are the locked ones), and seeding r.n on a section without it invents a stray key.
+  if(s.cols.some(c => c.f === 'n')) s.rows.forEach((r, i) => r.n = i + 1);
+}
 
 // UI.detail is keyed "sectionIdx.rowIdx" and persisted, so after a splice a stale key opens an
 // unrelated row's drawer. Closing the section's drawers is the cheap correct answer.
 function clearDetail(si){ Object.keys(UI.detail).forEach(k => { if(k.split('.')[0] === String(si)) delete UI.detail[k]; }); }
 
-// Column keys are unique across ALL sections: a moved row is matched to the target's columns by key,
-// so two unrelated "col3"s of different types would silently swap their data.
+// Column keys are unique across ALL sections: a moved row is matched to the target's columns by key
+// first, so two unrelated "col3"s of different types would silently swap their data. Where the key
+// does NOT match, moveRow falls back to the visible header — see the note there.
 function newColKey(){
   let n = 0;
   M.sections.forEach(s => (s.cols||[]).forEach(c => { const m = /^col(\d+)$/.exec(c.f); if(m) n = Math.max(n, +m[1]); }));
   return 'col' + (n+1);
 }
 
+// A pick column added here owns a NEW list. Two "Module" columns added by hand in two sections
+// would carry two independent value lists — put a shared list in the model instead if you want one.
+function newVocabName(){
+  let n = 0;
+  Object.keys(M.vocab||{}).forEach(k => { const m = /^list(\d+)$/.exec(k); if(m) n = Math.max(n, +m[1]); });
+  return 'list' + (n+1);
+}
+
 function addCol(si, kind){
   const s = M.sections[si];
   if(s.cols.length >= 8) alert('Eight columns is about what fits a printed page — another one may crowd the PDF.');
-  const col = kind === 'date' ? { f:newColKey(), h:'New column', type:'date', w:130 }
-                              : { f:newColKey(), h:'New column', edit:true, w:130 };
+  let col;
+  if(kind === 'date') col = { f:newColKey(), h:'New column', type:'date', w:130 };
+  else if(kind === 'pick'){
+    // Seeded with one real value, not just the blank: an empty list makes the chip cycle to nothing
+    // and read as broken. Rename it in the pick-list editor that appears in the edit bar.
+    const list = newVocabName();
+    (M.vocab = M.vocab || {})[list] = ['', 'New value'];
+    col = { f:newColKey(), h:'New column', pick:list, w:120 };
+  }
+  else col = { f:newColKey(), h:'New column', edit:true, w:130 };
   // w:130 is not cosmetic — buildSheets falls back to 42 characters for a column with no w.
   const di = s.cols.findIndex(c => c.detail);   // -1 → append; a bare splice(-1) would insert second-to-last
   s.cols.splice(di < 0 ? s.cols.length : di, 0, col);
@@ -1354,6 +1456,27 @@ function delCol(si, ci){
   if(s.rows.some(r => String(r[c.f]||'').trim())
      && !confirm(`Delete the "${c.h}" column and its values from every row in this section?\n\nThis cannot be undone.`)) return false;
   s.cols.splice(ci,1); s.rows.forEach(r => delete r[c.f]);
+  // Drop an orphaned pick list with its last column. "decision" is kept whatever happens — the
+  // import guard and blankModel both assume vocab.decision is an array.
+  if(c.pick && c.pick !== 'decision' && !M.sections.some(x => (x.cols||[]).some(y => y.pick === c.pick)))
+    delete M.vocab[c.pick];
+}
+
+/* Reorder sections. UI.detail, UI.close and every parked back-reference are keyed by section INDEX,
+   so they have to travel with the swap — otherwise a ticked exit criterion reappears under whichever
+   section landed on that index, and a parked follow-up points at a stranger's row. */
+const swapIdx = (o, a, b) => { const out = {}; Object.keys(o||{}).forEach(k => {
+  const i = k.indexOf('.'), s = +k.slice(0, i);
+  out[(s === a ? b : s === b ? a : s) + k.slice(i)] = o[k]; }); return out; };
+
+function moveSection(si, d){
+  const j = si + d;
+  if(j < 0 || j >= M.sections.length) return false;            // already at the top or the bottom
+  [M.sections[si], M.sections[j]] = [M.sections[j], M.sections[si]];
+  fixParked(p => { const i = p._k.indexOf('.'), s = +p._k.slice(0, i);
+    return s === si ? {...p, _k: j + p._k.slice(i)} : s === j ? {...p, _k: si + p._k.slice(i)} : p; });
+  UI.detail = swapIdx(UI.detail, si, j);
+  UI.close  = swapIdx(UI.close,  si, j);
 }
 
 /* Move a row to another section. Keys the target has no column for are DROPPED, after a confirm
