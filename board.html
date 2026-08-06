@@ -2097,6 +2097,51 @@ if(location.hash === '#selftest'){
     UI.detail = dropIdx(UI.detail, 0); UI.close = dropIdx(UI.close, 0);
     ok('the deleted section drops its drawers', UI.detail['0.0'] === 'lives' && !('1.0' in UI.detail));
     ok('and its ticked exit criteria',          UI.close['0.0']  === 'lives' && !('1.0' in UI.close));
+
+    /* 15. the diagram is sized from its labels. SVG text neither wraps nor shrinks, so the old
+       width — actor count only — clipped anything longer than the room it happened to leave.
+       Asserted as invariants, never as pixel counts: this harness runs in whichever browser opens
+       the file, and the font stack decides the numbers. */
+    const seqOf = (actors, steps) => ({actors, steps});
+    const vbW = svg => +/viewBox="0 0 (\d+)/.exec(svg)[1];
+    const sans = getComputedStyle(document.documentElement).getPropertyValue('--sans').trim() || 'sans-serif';
+    const msgFont = `11.5px ${sans}`, nameFont = `600 12px ${sans}`;
+
+    const tiny = seqOf(['A','B'], [{from:0, to:1, msg:'ok'}]);
+    const wide = seqOf(['A','B'], [{from:0, to:1, msg:'a message far longer than the old fixed column width ever allowed for'}]);
+    ok('a long message widens the diagram', vbW(seqSvg(wide)) > vbW(seqSvg(tiny)));
+    ok('short labels keep the old width',   vbW(seqSvg(tiny)) === 78*2 + 175);   // the floor: never narrower than before
+
+    // a self-message hangs off its loop to the RIGHT, so on the last actor it had padX-46 px
+    const selfMsg = 'a self-message on the last actor, long enough to run off the old right edge';
+    const sv1 = seqSvg(seqOf(['A','B'], [{from:1, to:1, msg:selfMsg}]));
+    const sx = +/<text x="([\d.]+)" y="[\d.]+" font-size="11.5"/.exec(sv1)[1];
+    ok('a self-message on the last actor fits', sx + textW(selfMsg, msgFont) <= vbW(sv1));
+
+    // a right-to-left message is centred on its span and used to spill past x=0
+    const backMsg = 'a right to left message near the first actor that used to lose its opening words';
+    const sv2 = seqSvg(seqOf(['A','B'], [{from:1, to:0, msg:backMsg}]));
+    const mx = +/<text x="([\d.]+)" y="[\d.]+" text-anchor="middle" font-size="11.5"/.exec(sv2)[1];
+    ok('a centred message clears both edges', mx - textW(backMsg, msgFont)/2 >= 0
+                                              && mx + textW(backMsg, msgFont)/2 <= vbW(sv2));
+
+    // an actor name is the same bug one row up: a fixed 144px box it could simply walk out of
+    const longName = 'An actor with a decidedly long name';
+    const sv3 = seqSvg(seqOf([longName, 'B'], [{from:0, to:1, msg:'x'}]));
+    const boxes = [...sv3.matchAll(/<rect x="([-\d.]+)" y="8" width="([\d.]+)"/g)].map(m => [+m[1], +m[2]]);
+    ok('a long actor name widens its box', boxes[0][1] >= textW(longName, nameFont) + 24);
+    ok('actor boxes never overlap',        boxes[0][0] + boxes[0][1] <= boxes[1][0]);
+
+    // 16. reorder a step inside its sequence — a plain swap, since nothing is keyed to step index
+    M = fixture(); UI = DEFAULT_UI();
+    M.sections.push({ id:'q', title:'Q', kind:'sequence', actors:['A','B'],
+      steps:[{from:0,to:1,msg:'one'}, {from:0,to:1,msg:'two'}, {from:1,to:0,msg:'three'}] });
+    const qi = M.sections.length - 1;
+    ok('the step moves up',        moveStep(qi, 2, -1) !== false
+                                   && M.sections[qi].steps.map(x => x.msg).join() === 'one,three,two');
+    ok('from/to travel with it',   M.sections[qi].steps[1].from === 1 && M.sections[qi].steps[1].to === 0);
+    ok('refuses past the first',   moveStep(qi, 0, -1) === false);
+    ok('refuses past the last',    moveStep(qi, 2, 1) === false);
   } catch(e){ fails++; console.error('FAIL threw:', e); }
   finally{
     window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;
