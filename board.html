@@ -1910,9 +1910,96 @@ if(location.hash === '#selftest'){
     ok('close tag escaped', !enc({v:closeTag}).includes('<'));
     ok('comment escaped',   !enc({v:comment}).includes('<'));
     ok('text round-trips',  JSON.parse(enc({v:closeTag + comment})).v === closeTag + comment);
+
+    // 8. a hand-built column carries a synthetic key, so the move falls back to the visible header.
+    //    The confirm THROWS here: being asked about a column the target plainly has is the bug.
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1,2]);
+    M.sections[1].cols.splice(4, 0, {f:'col9', h:'By when', type:'date'});
+    M.sections[0].rows[1].col1 = '2026-09-01';
+    window.confirm = () => { throw new Error('asked about a column the target has'); };
+    moveRow(0, 1, 1);
+    const h7 = M.sections[1].rows[0];
+    ok('header match re-keys the value', h7.col9 === '2026-09-01' && !('col1' in h7));
+    window.confirm = () => true;
+
+    // ...but only when the KIND matches too, or free text lands in a date picker.
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]);
+    M.sections[1].cols.splice(4, 0, {f:'col9', h:'By when', edit:true});    // text, not date
+    M.sections[0].rows[0].col1 = '2026-09-01';
+    let asked = false; window.confirm = () => { asked = true; return true; };
+    moveRow(0, 0, 1);
+    ok('a date is refused by a text column of the same name',
+       asked && M.sections[1].rows[0].col9 === '' && !('col1' in M.sections[1].rows[0]));
+    window.confirm = () => true;
+
+    // 9. reordering sections carries the index-keyed state with them
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]); rows(M.sections[1], [1]);
+    M.parked = [{item:'t1', section:'B', _k:'1.0'}];
+    UI.close = {'1.0': true}; UI.detail = {'1.0': true};
+    ok('moveSection swaps the sections',   moveSection(1, -1) !== false
+                                           && M.sections[0].id === 'b' && M.sections[1].id === 'a');
+    ok('parked back-ref follows it',       M.parked[0]._k === '0.0');
+    ok('drawer and criterion follow it',   UI.close['0.0'] === true && UI.detail['0.0'] === true);
+    ok('moveSection stops at both ends',   moveSection(0, -1) === false && moveSection(1, 1) === false);
+
+    // 10. a pick column owns its own list, and edits to one list never reach another
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]);
+    const pc = addCol(0, 'pick');
+    ok('pick column mints a fresh list',   pc.pick === 'list1' && Array.isArray(M.vocab.list1));
+    ok('the editor offers both lists',     pickLists().join() === 'decision,list1');
+    M.sections[0].rows[0][pc.f] = 'Agreed'; M.sections[0].rows[0].decision = 'Agreed';
+    pickCells('list1', (r, f) => { if(r[f] === 'Agreed') r[f] = ''; });     // what data-vdel runs
+    ok('a value delete stays in its list', M.sections[0].rows[0][pc.f] === ''
+                                           && M.sections[0].rows[0].decision === 'Agreed');
+    M.sections[0].rows[0][pc.f] = 'New value';
+    renameVocab('list1', 'New value', 'Billing');
+    ok('rename cascades to its column',    M.vocab.list1[1] === 'Billing'
+                                           && M.sections[0].rows[0][pc.f] === 'Billing'
+                                           && M.vocab.decision[1] === 'Agreed');
+    M.sections[0].rows[0][pc.f] = '';                                       // so delCol needs no confirm
+    delCol(0, M.sections[0].cols.findIndex(x => x.f === pc.f));
+    ok('the last column takes its list',   !('list1' in M.vocab));
+
+    // 11. the "＋ set" placeholder marks an UNSET chip. A value with no tone entry — every value
+    //     outside the decision list — is set, and must not render as "＋ setBilling".
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1]);
+    const mcol = {f:'m', h:'Module', pick:'list1'};
+    ok('a valued chip is not marked unset', !cell(M.sections[0], 0, {m:'Billing'}, 0, mcol).includes('chip open'));
+    ok('a blank chip is marked unset',       cell(M.sections[0], 0, {m:''},    0, mcol).includes('chip open'));
+    ok('a toned value keeps its tone',       cell(M.sections[0], 0, {decision:'Agreed'}, 0,
+                                               {f:'decision', h:'Decision', pick:'decision'}).includes('chip ok'));
+
+    // 12. reorder a row inside its own table
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1,2,3]);
+    UI.detail['0.2'] = true;
+    M.parked = [{item:'t3', section:'A', _k:'0.2'}];
+    moveRowAt(0, 2, -1);
+    ok('the row moves up',            M.sections[0].rows.map(r => r.topic).join() === 't1,t3,t2');
+    ok('# renumbers to 1..N',         M.sections[0].rows.map(r => r.n).join() === '1,2,3');
+    ok('the drawer follows the row',  UI.detail['0.1'] === true && !('0.2' in UI.detail));
+    ok('the parked back-ref follows', M.parked[0]._k === '0.1');
+    ok('refuses past the first row',  moveRowAt(0, 0, -1) === false);
+    ok('refuses past the last row',   moveRowAt(0, 2, 1) === false);
+
+    // ...and the neighbour is the one ON SCREEN. With the Unresolved filter on, a RESOLVED row
+    // between two unresolved ones is hidden — moving up must skip it, not swap with it.
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1,2,3]);
+    M.sections[0].rows[1].decision = 'Agreed';        // resolved -> hidden under the filter
+    filter = 'unresolved';
+    moveRowAt(0, 2, -1);
+    filter = 'all';
+    ok('a move skips a filtered-out row', M.sections[0].rows.map(r => r.topic).join() === 't3,t2,t1');
+
+    // a section whose "#" column was deleted still reorders, and gains no stray n
+    M = fixture(); UI = DEFAULT_UI(); rows(M.sections[0], [1,2]);
+    M.sections[0].cols.splice(0, 1); M.sections[0].rows.forEach(r => delete r.n);
+    moveRowAt(0, 1, -1);
+    ok('reorders with no # column',   M.sections[0].rows.map(r => r.topic).join() === 't2,t1'
+                                      && !('n' in M.sections[0].rows[0]));
   } catch(e){ fails++; console.error('FAIL threw:', e); }
   finally{
     window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;
+    filter = 'all';   // block 12 flips it; a throw mid-block would otherwise leave the board filtered
   }
   console.log(fails ? fails + ' FAILED' : 'all self-checks passed');
 }
