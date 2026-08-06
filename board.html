@@ -478,6 +478,11 @@
     .dt[value=""]{visibility:hidden}
     body{background:#fff}
     main{margin:12px auto; max-width:none}
+    /* On screen a wide diagram scrolls; on paper overflow-x:auto just CLIPS, so the right-hand
+       actors fell off the page edge. Let the viewBox scale the whole thing down to the page width
+       instead — smaller, but nothing lost. A diagram that already fitted is untouched. */
+    .fig{overflow:visible}
+    .fig svg{max-width:100% !important; min-width:0 !important; height:auto}   /* the on-screen scroll floor must not force an overflow on paper */
   }
 </style>
 
