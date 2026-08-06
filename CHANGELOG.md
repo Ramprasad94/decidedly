@@ -3,6 +3,54 @@
 All notable changes to **Decidedly** are recorded here. The tool is a single
 file (`board.html`); each version is a self-contained release of that file.
 
+## v1.4 — 2026-08-06
+
+### Added
+- **Pick-list columns of your own.** Edit mode gains **+ pick col** alongside
+  **+ text col** and **+ date col**. The new column comes with its own list of
+  values, editable in the same edit-bar editor the decision list uses, labelled
+  with your column's header. Deleting the last column that uses a list removes
+  the list with it. Colour still belongs to the decision list: the tones are
+  keyed by value and shared, so a value called "Keep" in one list would
+  otherwise recolour rows in another.
+- **Reorder sections.** ▲ / ▼ in each section heading in Edit mode. Open detail
+  drawers, ticked exit criteria and parked follow-ups move with the section
+  rather than staying behind on the position it left.
+- **Reorder rows.** ▲ / ▼ in the row tools, next to **× row**. Row order is
+  export order, so this reaches Excel and PDF. Under a filter the arrows move a
+  row past the rows you can actually see, not past hidden ones, and **#**
+  renumbers so it still reads top to bottom.
+
+### Fixed
+- **Moving a row into a section you built by hand no longer discards the
+  values.** The board claimed the destination "has no column for" headers that
+  were plainly visible in it, and declining that warning dropped the data.
+  Columns you add get an internal key that renaming the header never changes,
+  and only the keys were being compared. Headers are now matched too, as long
+  as the column is the same kind, so text can't land in a date picker.
+- **A decision value with no colour no longer renders as "＋ set".** The
+  placeholder for an empty cell was reused for "no colour assigned" — the same
+  thing only while every value in use had one. Delete a colour from a value and
+  its cells read as unset while plainly showing the value.
+- **Renaming or deleting a decision value now reaches every decision column in
+  a section, not just the first.** A second one kept the old value.
+- **Screen readers now read a chip by its own column.** Every chip announced
+  itself as "Decision", whichever column it was in.
+- **Deleting a section no longer opens a drawer on the wrong row.** Open
+  drawers and ticked exit criteria below the deleted section shifted onto the
+  wrong section and came back that way from a saved board.
+- **A section can no longer collide with the parking lot.** A section whose id
+  was `parked` shared one fold state with the parking-lot panel: collapsing
+  either collapsed both, and it saved that way. Only reachable by importing a
+  board authored outside the tool. *Upgrading: the parking lot opens expanded
+  once, because its fold state is stored under a new key. Sections are
+  unaffected.*
+- **The board now uses the width of your screen.** The page was capped at
+  1160px while the grid wanted more, so the table scrolled sideways and the row
+  tools — including **move to…** — sat off the right edge, while the topic
+  column was squeezed. Fixed at 1440px and above; narrower screens scroll as
+  before.
+
 ## v1.3.1 — 2026-08-03
 
 ### Fixed
