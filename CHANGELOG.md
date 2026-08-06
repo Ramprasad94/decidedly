@@ -3,6 +3,30 @@
 All notable changes to **Decidedly** are recorded here. The tool is a single
 file (`board.html`); each version is a self-contained release of that file.
 
+## v1.4.1 — 2026-08-06
+
+### Added
+- **Reorder the steps in a sequence diagram.** ▲ ▼ next to the **×** on each
+  step, and the picture redraws as they move. This finishes what v1.4 started:
+  columns, sections and rows all learned to reorder there, and sequence steps
+  were the one ordered list left out — getting a step into the right place
+  meant retyping every row below it.
+
+### Fixed
+- **Long messages are no longer cut off in the diagram.** The picture was
+  sized purely from how many actors it had, so a message longer than the space
+  that happened to be left was simply chopped — a note pointing back at its own
+  actor lost everything but its first word, and a right-to-left message lost
+  the words it started with. The diagram is now sized from the text in it.
+  Short labels look exactly as they did.
+- **Long actor names stay inside their box.** The name boxes were a fixed
+  width, so a longer name spilled out of its own box and into its neighbour's.
+- **A wide diagram no longer shrinks into illegibility.** It scales down only
+  as far as the text stays readable, then scrolls sideways instead.
+- **A wide diagram is no longer cut off in the PDF.** Export cropped it at the
+  page edge, losing the right-hand actors, with nothing on screen to say so. It
+  now scales to fit the page.
+
 ## v1.4 — 2026-08-06
 
 ### Added
