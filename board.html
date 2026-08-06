@@ -992,14 +992,21 @@ function sectionCard(s, si){
     </div></section>`;
 }
 
+/* The parking lot folds like a section, but it is NOT a section — it has no id of its own, so it
+   used to key its fold state on the literal string "parked". A model whose section id happened to
+   be "parked" then shared one UI.shut entry with the panel: collapse either and both collapsed,
+   and localStorage persisted them fused. newId('sec') never mints that id, so only a model authored
+   outside the UI — which is exactly what a generator produces — could collide. The leading space
+   makes the panel's key unreachable: an id typed into the board is trimmed, so none can be this. */
+const LOT = ' parked';
 function parkedCard(){
   const list = M.parked && M.parked.length
     ? M.parked.map((p,i) => `<div class="pk"><span>${esc(p.item)}</span>
         <span class="src">${esc(p.section||'')}</span>
         <button class="rm" data-unpark="${i}" title="remove">×</button></div>`).join('')
     : `<div class="pk-empty">Nothing parked yet. Hit “park” on any row to send a follow-up here.</div>`;
-  return `<section class="card parked-card ${(!printAll && UI.shut.parked)?'shut':''}" data-card="parked">
-    <div class="head" data-fold="parked"><button type="button" class="chev" data-foldbtn="parked" aria-expanded="${!UI.shut.parked}" aria-label="Toggle Parking lot">${UI.shut.parked?'▸':'▾'}</button>
+  return `<section class="card parked-card ${(!printAll && UI.shut[LOT])?'shut':''}" data-card="parked">
+    <div class="head" data-fold="${LOT}"><button type="button" class="chev" data-foldbtn="${LOT}" aria-expanded="${!UI.shut[LOT]}" aria-label="Toggle Parking lot">${UI.shut[LOT]?'▸':'▾'}</button>
       <h2 class="h-ttl">Parking lot</h2><span class="tag">follow-ups</span></div>
     <div class="body">${list}</div></section>`;
 }
@@ -1558,7 +1565,7 @@ document.querySelectorAll('header [data-act]').forEach(b => b.onclick = () => {
   if(a === 'theme'){ setTheme(theme === 'dark' ? 'light' : 'dark'); try{ localStorage.setItem(THEME_KEY, theme); }catch(e){} return; }
   if(a === 'edit'){ UI.edit = !UI.edit; save(false); render(); return; }
   if(a === 'fold'){
-    const keys = ['spot','parked', ...M.sections.map(s=>s.id)];
+    const keys = ['spot', LOT, ...M.sections.map(s=>s.id)];
     const anyOpen = keys.some(k => !UI.shut[k]);
     keys.forEach(k => UI.shut[k] = anyOpen);
     b.textContent = anyOpen ? 'Expand all' : 'Collapse all';
@@ -1996,6 +2003,14 @@ if(location.hash === '#selftest'){
     moveRowAt(0, 1, -1);
     ok('reorders with no # column',   M.sections[0].rows.map(r => r.topic).join() === 't2,t1'
                                       && !('n' in M.sections[0].rows[0]));
+
+    // 13. the parking lot's fold key is namespaced, so a section id can never reach it. A model
+    //     authored outside the UI — a generator — is the only way to get a section id of "parked".
+    M = fixture(); UI = DEFAULT_UI();
+    M.sections[0].id = 'parked'; UI.shut.parked = true;        // the SECTION is folded, not the lot
+    ok('a section id cannot be the lot key', LOT !== 'parked' && !UI.shut[LOT]);
+    ok('the lot folds on the reserved key',  parkedCard().includes(`data-fold="${LOT}"`)
+                                             && !parkedCard().includes('data-fold="parked"'));
   } catch(e){ fails++; console.error('FAIL threw:', e); }
   finally{
     window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;
