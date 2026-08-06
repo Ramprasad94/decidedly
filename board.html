@@ -1486,6 +1486,19 @@ function moveSection(si, d){
    into Save HTML and JSON on its way to the client. Returns false if the user declines. */
 function moveRow(si, ri, ti){
   const src = M.sections[si], t = M.sections[ti], row = src.rows[ri];
+  /* Key first, header second. A column added with "+ text col" carries a synthetic key (col1, col2…),
+     so a hand-built section's "Team" column is NOT `team` — matching on key alone discarded every
+     such column while the confirm below named them by the headings sitting right there on screen,
+     which reads as the board lying about its own table. Kind has to match too, or a free-text value
+     lands in a date picker. This is deliberately not silent: both headers are visible to whoever
+     clicked move, which is the opposite of the collision the newColKey note warns about. */
+  const norm = h => String(h||'').trim().toLowerCase();
+  const kind = c => c.type === 'date' ? 'date' : c.pick ? 'pick' : 'text';
+  src.cols.forEach(c => {
+    if(t.cols.some(x => x.f === c.f)) return;                          // the key already matches
+    const m = t.cols.find(x => norm(x.h) === norm(c.h) && kind(x) === kind(c) && !(x.f in row));
+    if(m && row[c.f] != null){ row[m.f] = row[c.f]; delete row[c.f]; }
+  });
   const lacking = Object.keys(row).filter(k => k !== 'parked' && !t.cols.some(c => c.f === k));
   const named = lacking.filter(k => String(row[k]||'').trim())
                        .map(k => (src.cols.find(c => c.f === k)||{}).h || k);
