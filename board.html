@@ -270,7 +270,12 @@
   .menu-pop .mk{font-size:11px; color:var(--mut); font-weight:400; white-space:nowrap}
 
   /* ---- layout ---- */
-  main{max-width:1160px; margin:24px auto 80px; padding:0 20px}
+  /* Wide enough that a full grid fits without the tablewrap scrolling sideways — at 1160px the
+     row tools ("move to…") sat past the right edge and every extra column made it worse. Every
+     pixel past ~1320 goes to the one flexible column (the item title), so this is a readability
+     win, not just breathing room. Capped rather than fluid: a 2500px row is hard to track across.
+     The prose elements below opt back out — see .intro / .dbox. */
+  main{max-width:min(1560px, 94vw); margin:24px auto 80px; padding:0 20px}
   .editbar{background:var(--warn-soft); border:1px solid var(--warn); color:var(--ink); border-radius:10px;
     font-size:13px; padding:10px 14px; margin:18px 0}
   /* first-run welcome — same slim-bar language as editbar/donebar; names the sample, offers a blank start */
@@ -303,7 +308,9 @@
   .card .h-ttl{font-weight:650; font-size:15px; margin:0}   /* real <h2> now — reset the UA margin */
   .card .tag{font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--accent); background:var(--accent-soft); padding:2px 8px; border-radius:20px; font-weight:600}
   .card.shut .body{display:none}
-  .intro{color:var(--mut); font-size:13px; padding:12px 18px 4px}
+  /* Prose stays at a readable measure while the grid uses the full width. Without this the wider
+     main turns a section intro into one 1500px line, which is harder to read than the old layout. */
+  .intro{color:var(--mut); font-size:13px; padding:12px 18px 4px; max-width:92ch}
 
   /* ---- spotlight ---- */
   .spot{background:linear-gradient(180deg,var(--accent-soft),transparent)}
@@ -368,7 +375,7 @@
   .dt:hover{border-color:var(--line)}
   .dt:focus{border-color:var(--accent); outline:none}
   tr.detail td{background:var(--bg); padding-top:0}
-  tr.detail .dbox{color:var(--mut); font-size:12.5px; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px}
+  tr.detail .dbox{color:var(--mut); font-size:12.5px; padding:8px 12px; background:var(--card); border:1px solid var(--line); border-radius:6px; max-width:110ch}
 
   /* section exit criteria */
   .close{display:flex; flex-wrap:wrap; gap:8px; padding:12px 18px; border-top:1px solid var(--line); align-items:center}
@@ -423,7 +430,12 @@
   .shot-del:hover{opacity:1}
 
   /* decision pick-list editor (edit mode) */
-  .pill-ed .pill-rows{display:flex; flex-direction:column; gap:6px; margin:8px 0}
+  /* Values flow into columns rather than one tall stack. A 4-value decision list looks the same;
+     a 16-value list like Module was 16 rows of edit bar before you reached the grid. */
+  /* auto-fill, not auto-fit: a 4-value list keeps its natural column width instead of stretching
+     three cells across the whole bar. 320px is what a value + tone select + the three buttons need
+     on one line — narrower tracks wrap every row, which is worse than the stack this replaced. */
+  .pill-ed .pill-rows{display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:6px 18px; margin:8px 0}
   .pill-row{display:flex; gap:6px; align-items:center; flex-wrap:wrap}
   .pill-row .ce{min-width:120px}
   .pill-row select{font:inherit; font-size:12px; padding:2px 6px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--ink)}
