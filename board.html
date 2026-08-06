@@ -1333,7 +1333,8 @@ function bind(){
   on('data-cmove',   v  => { const [si,ci,d] = v.split('.').map(Number); return moveCol(si, ci, d); });
   on('data-delcol',  v  => { const [si,ci] = v.split('.').map(Number); return delCol(si, ci); });
   on('data-delsec',  si => { if(!confirm('Delete this whole section and everything in it? This cannot be undone.')) return false;
-    si = +si; M.sections.splice(si,1); fixParked(p => { const [ps]=p._k.split('.').map(Number); return ps===si ? null : (ps>si ? {...p, _k:(ps-1)+'.'+p._k.split('.')[1]} : p); }); });
+    si = +si; M.sections.splice(si,1); fixParked(p => { const [ps]=p._k.split('.').map(Number); return ps===si ? null : (ps>si ? {...p, _k:(ps-1)+'.'+p._k.split('.')[1]} : p); });
+    UI.detail = dropIdx(UI.detail, si); UI.close = dropIdx(UI.close, si); });
   on('data-secmove', v  => { const [si,d] = v.split('.').map(Number); return moveSection(si, d); });
   on('data-addsec',  k  => { M.sections.push(k==='seq' ? blankSeq() : k==='screens' ? blankScreens() : blankGrid()); });
   on('data-addopt',  () => { const o = M.spotlight.options; const ids = o.map(x=>x.id); let id='a'; while(ids.includes(id)) id = String.fromCharCode(id.charCodeAt(0)+1); o.push({id, name:'', buys:'', costs:''}); });
@@ -1475,6 +1476,15 @@ function delCol(si, ci){
 const swapIdx = (o, a, b) => { const out = {}; Object.keys(o||{}).forEach(k => {
   const i = k.indexOf('.'), s = +k.slice(0, i);
   out[(s === a ? b : s === b ? a : s) + k.slice(i)] = o[k]; }); return out; };
+
+/* The same hazard on the DELETE path, which only ever repaired the parked back-references: every
+   UI.detail / UI.close key above the removed section was left pointing one section too high, and
+   both persist. Delete the first of two sections and the survivor inherits the dead section's open
+   drawers and ticked exit criteria — state the user never set, restored from localStorage. */
+const dropIdx = (o, si) => { const out = {}; Object.keys(o||{}).forEach(k => {
+  const i = k.indexOf('.'), s = +k.slice(0, i);
+  if(s === si) return;                                        // the deleted section's own state goes with it
+  out[(s > si ? s - 1 : s) + k.slice(i)] = o[k]; }); return out; };
 
 function moveSection(si, d){
   const j = si + d;
@@ -2011,6 +2021,15 @@ if(location.hash === '#selftest'){
     ok('a section id cannot be the lot key', LOT !== 'parked' && !UI.shut[LOT]);
     ok('the lot folds on the reserved key',  parkedCard().includes(`data-fold="${LOT}"`)
                                              && !parkedCard().includes('data-fold="parked"'));
+
+    // 14. deleting a section drops its own index-keyed state and shifts what was above it down.
+    //     Both maps persist, so a stale key reopens a drawer against a stranger's row.
+    M = fixture(); UI = DEFAULT_UI();
+    UI.detail = {'0.0':'dead', '1.0':'lives'};
+    UI.close  = {'0.0':'dead', '1.0':'lives'};
+    UI.detail = dropIdx(UI.detail, 0); UI.close = dropIdx(UI.close, 0);
+    ok('the deleted section drops its drawers', UI.detail['0.0'] === 'lives' && !('1.0' in UI.detail));
+    ok('and its ticked exit criteria',          UI.close['0.0']  === 'lives' && !('1.0' in UI.close));
   } catch(e){ fails++; console.error('FAIL threw:', e); }
   finally{
     window.confirm = realConfirm; window.alert = realAlert; M = realM; UI = realUI;
